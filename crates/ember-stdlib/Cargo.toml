@@ -1,0 +1,16 @@
+[package]
+name = "ember-stdlib"
+version.workspace = true
+edition.workspace = true
+description = "Reusable game bricks on Ember's types: text, tweens, storage, grids, effects."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-servers.workspace = true
+glam.workspace = true
+serde.workspace = true
+ron.workspace = true
+dotenvy.workspace = true

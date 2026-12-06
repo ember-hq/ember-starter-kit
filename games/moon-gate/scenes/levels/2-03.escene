@@ -1,0 +1,81 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_level_2_03",
+    nodes: [
+        (
+            name: "Courtyard",
+            class: "Courtyard",
+            properties: {
+                "par": Int(8),
+                "title": String("Side Door"),
+            },
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(48.0, 48.0),
+                "position": Vec2(48.0, 112.0),
+                "rows": Array([
+                    String("########"),
+                    String("#.....##"),
+                    String("#.#...##"),
+                    String("#......#"),
+                    String("#.#....#"),
+                    String("#......#"),
+                    String("########"),
+                ]),
+                "tile_set": String("courtyard.etileset"),
+            },
+        ),
+        (
+            name: "Spirit",
+            parent: ".",
+            instance: "pieces/spirit.escene",
+            properties: {
+                "position": Vec2(192.0, 160.0),
+            },
+        ),
+        (
+            name: "Lantern1",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(288.0, 160.0),
+            },
+        ),
+        (
+            name: "Gate",
+            parent: ".",
+            instance: "pieces/gate.escene",
+            properties: {
+                "position": Vec2(48.0, 256.0),
+            },
+        ),
+        (
+            name: "Stone",
+            parent: ".",
+            instance: "pieces/stone.escene",
+            properties: {
+                "position": Vec2(96.0, 256.0),
+            },
+        ),
+        (
+            name: "Lantern2",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(336.0, 304.0),
+            },
+        ),
+        (
+            name: "Lantern3",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(144.0, 352.0),
+            },
+        ),
+    ],
+)

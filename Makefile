@@ -1,0 +1,93 @@
+# Ember starter kit: development workflow.
+# Usage: `make` (help) or `make <target> [GAME=<name>] [CRATE=<name>]`
+
+CARGO   ?= cargo
+PYTHON  ?= python3
+GAME    ?= moon-gate
+ENGINE  := ember-core ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
+           ember-input ember-scene ember-ui ember-assets ember-editor ember ember-stdlib
+PORT    ?= 8000
+ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
+
+.DEFAULT_GOAL := help
+.PHONY: help setup build run run-release example ui-demo edit \
+        test test-engine test-crate test-game check fmt fmt-check layers macroquad gates ci \
+        doc web web-serve clean
+
+## —— Help ———————————————————————————————————————————————————————————————
+help: ## Show this help
+	@awk 'BEGIN{FS=":.*## "} /^## ——/{sub(/^## /,"");printf "\n\033[1m%s\033[0m\n",$$0} /^[a-zA-Z_-]+:.*## /{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}' $(MAKEFILE_LIST)
+	@echo ""
+
+## —— Setup ——————————————————————————————————————————————————————————————
+setup: ## Install clippy, rustfmt and the wasm32 target
+	rustup component add clippy rustfmt
+	rustup target add wasm32-unknown-unknown
+
+## —— Build & run ————————————————————————————————————————————————————————
+build: ## Build everything
+	$(CARGO) build --workspace
+
+run: ## Play Moon Gate (or GAME=<crate>)
+	$(CARGO) run -p $(GAME)
+
+run-release: ## Play in release mode
+	$(CARGO) run --release -p $(GAME)
+
+example: ## The smallest Ember program (crates/ember/examples/hello_scene.rs)
+	$(CARGO) run -p ember --example hello_scene
+
+ui-demo: ## The UI demo (crates/ember/examples/ui_demo.rs)
+	$(CARGO) run -p ember --example ui_demo
+
+# Level 1-01 by default; another with GAME_SCENE=games/moon-gate/scenes/levels/2-01.escene
+GAME_SCENE ?= $(firstword $(sort $(wildcard games/$(GAME)/scenes/levels/*.escene)) $(wildcard games/$(GAME)/scenes/*.escene))
+edit: ## Open a level in the editor (F5 plays it)
+	$(CARGO) run -p $(GAME) --example edit -- $(GAME_SCENE)
+
+## —— Tests ——————————————————————————————————————————————————————————————
+test: ## Every test
+	$(CARGO) test --workspace --no-fail-fast
+
+test-engine: ## The engine crates' tests only
+	$(CARGO) test $(ENGINE_FLAGS) --no-fail-fast
+
+test-crate: ## One crate: make test-crate CRATE=ember-scene
+	@test -n "$(CRATE)" || { echo "Missing CRATE=<name>. Crates: $(ENGINE)"; exit 1; }
+	$(CARGO) test -p $(CRATE)
+
+test-game: ## The game's tests
+	$(CARGO) test -p $(GAME)
+
+## —— Checks —————————————————————————————————————————————————————————————
+check: ## Clippy, warnings as errors
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
+
+fmt: ## Format the code
+	$(CARGO) fmt --all
+
+fmt-check: ## Fail if the code is not formatted
+	$(CARGO) fmt --all -- --check
+
+layers: ## Engine crates depend only on lower layers
+	$(CARGO) run -q -p xtask -- check-layers
+
+macroquad: ## Only the backend crates import macroquad
+	$(CARGO) run -q -p xtask -- check-macroquad
+
+gates: layers macroquad ## Both architecture checks
+
+ci: fmt-check check gates test ## What CI runs
+
+doc: ## Build and open the engine's API docs
+	$(CARGO) doc --no-deps $(ENGINE_FLAGS) --open
+
+## —— Web ————————————————————————————————————————————————————————————————
+web: ## Build the game for the browser (games/<GAME>/dist/web)
+	cd games/$(GAME) && ./tools/build-web.sh
+
+web-serve: ## Serve the web build on http://localhost:$(PORT)
+	cd games/$(GAME)/dist/web && $(PYTHON) -m http.server $(PORT)
+
+clean: ## cargo clean
+	$(CARGO) clean

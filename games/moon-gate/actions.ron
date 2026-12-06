@@ -1,0 +1,14 @@
+// Moon Gate's input actions (ADR-052): keys and swipes for one move.
+(
+    actions: [
+        (name: "left", keys: [Left, A], swipe: [Left]),
+        (name: "right", keys: [Right, D], swipe: [Right]),
+        (name: "up", keys: [Up, W], swipe: [Up]),
+        (name: "down", keys: [Down, S], swipe: [Down]),
+        (name: "undo", keys: [Z, U, Backspace]),
+        (name: "restart", keys: [R]),
+        (name: "next", keys: [Enter, Space]),
+        (name: "back", keys: [Escape]),
+        (name: "mute", keys: [M]),
+    ],
+)

@@ -1,0 +1,5 @@
+# Web builds: macroquad's JS loader provides the game's imports (audio,
+# GL, the storage plugin) at load time. Since Rust 1.100 the wasm linker
+# no longer allows undefined symbols by default, so allow them here.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]

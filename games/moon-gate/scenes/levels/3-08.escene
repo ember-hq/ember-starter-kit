@@ -1,0 +1,73 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_level_3_08",
+    nodes: [
+        (
+            name: "Courtyard",
+            class: "Courtyard",
+            properties: {
+                "par": Int(12),
+                "title": String("Deep Pond"),
+            },
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(48.0, 48.0),
+                "position": Vec2(0.0, 112.0),
+                "rows": Array([
+                    String("##########"),
+                    String("#.#......#"),
+                    String("##....#..#"),
+                    String("#......#.#"),
+                    String("#....#..##"),
+                    String("#.......##"),
+                    String("##########"),
+                ]),
+                "tile_set": String("courtyard.etileset"),
+            },
+        ),
+        (
+            name: "Gate",
+            parent: ".",
+            instance: "pieces/gate.escene",
+            properties: {
+                "position": Vec2(240.0, 112.0),
+            },
+        ),
+        (
+            name: "Lantern",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(336.0, 160.0),
+            },
+        ),
+        (
+            name: "Spirit",
+            parent: ".",
+            instance: "pieces/spirit.escene",
+            properties: {
+                "position": Vec2(96.0, 208.0),
+            },
+        ),
+        (
+            name: "Pool1",
+            parent: ".",
+            instance: "pieces/pool.escene",
+            properties: {
+                "position": Vec2(144.0, 208.0),
+            },
+        ),
+        (
+            name: "Pool2",
+            parent: ".",
+            instance: "pieces/pool.escene",
+            properties: {
+                "position": Vec2(144.0, 256.0),
+            },
+        ),
+    ],
+)

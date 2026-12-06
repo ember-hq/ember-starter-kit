@@ -1,0 +1,44 @@
+(
+    format: 1,
+    uid: "uid://instances_yard",
+    nodes: [
+        (
+            name: "Yard",
+            class: "Player",
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(16.0, 16.0),
+                "rows": Array([
+                    String("#####"),
+                    String("#...#"),
+                    String("#####"),
+                ]),
+            },
+        ),
+        (
+            name: "Crate",
+            parent: ".",
+            instance: "pieces/crate.escene",
+            properties: {
+                "position": Vec2(16.0, 16.0),
+            },
+        ),
+        (
+            name: "Tall",
+            parent: ".",
+            instance: "pieces/crate.escene",
+            properties: {
+                "position": Vec2(32.0, 16.0),
+                "size": Vec2(16.0, 32.0),
+            },
+            z: 2.0,
+            groups: [
+                "tall",
+            ],
+        ),
+    ],
+)

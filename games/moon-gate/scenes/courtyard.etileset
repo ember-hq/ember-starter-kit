@@ -1,0 +1,8 @@
+(
+    tiles: [
+        (symbol: '#', name: "wall", color: (0.16, 0.15, 0.2, 1.0)),
+        (symbol: '.', name: "floor", color: (0.82, 0.79, 0.7, 1.0)),
+        (symbol: '=', name: "bridge", color: (0.93, 0.88, 0.74, 1.0)),
+        (symbol: 'x', name: "hole", color: (0.05, 0.05, 0.08, 1.0)),
+    ],
+)

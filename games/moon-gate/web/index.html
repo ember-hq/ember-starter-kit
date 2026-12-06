@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#0f121f">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>Moon Gate</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: #0f121f;
+            color: #f5eecc;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+            overflow: hidden;
+            overscroll-behavior: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            position: fixed;
+            inset: 0;
+            touch-action: none;
+        }
+        /* The game letterboxes its square canvas itself, so the canvas
+           fills the page in any orientation. */
+        #glcanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            background: #0f121f;
+            outline: none;
+            touch-action: none;
+        }
+        #error {
+            display: none;
+            padding: 2rem;
+            text-align: center;
+        }
+        #error h2 { color: #ffbd57; }
+    </style>
+</head>
+<body>
+    <canvas id="glcanvas" tabindex="1"></canvas>
+    <div id="error">
+        <h2>Sorry, this browser cannot run Moon Gate.</h2>
+        <p>It needs WebGL. Try a recent version of Chrome, Firefox or Safari.</p>
+    </div>
+
+    <script src="mq_js_bundle.js"></script>
+    <script src="ember_storage.js"></script>
+    <script>
+        if (typeof load !== 'function') {
+            document.getElementById('glcanvas').style.display = 'none';
+            document.getElementById('error').style.display = 'block';
+        } else {
+            // macroquad binds keys to the canvas, so it must hold focus for
+            // the arrows and Enter. Swipes and taps need no focus.
+            const canvas = document.getElementById('glcanvas');
+            const focusCanvas = () => canvas.focus({ preventScroll: true });
+            focusCanvas();
+            canvas.addEventListener('pointerdown', focusCanvas);
+            canvas.addEventListener('touchstart', focusCanvas, { passive: true });
+            canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+            document.addEventListener('gesturestart', (event) => event.preventDefault());
+            load("moon-gate.wasm");
+        }
+    </script>
+</body>
+</html>

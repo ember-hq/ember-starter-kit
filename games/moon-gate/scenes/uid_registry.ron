@@ -1,0 +1,9 @@
+(
+    assets: {
+        "pieces/gate.escene": "uid://gate_53bdc",
+        "pieces/lantern.escene": "uid://lantern_208c1",
+        "pieces/pool.escene": "uid://pool_fd03a",
+        "pieces/spirit.escene": "uid://spirit_097b6",
+        "pieces/stone.escene": "uid://stone_115b0",
+    },
+)

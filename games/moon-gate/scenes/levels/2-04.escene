@@ -1,0 +1,65 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_level_2_04",
+    nodes: [
+        (
+            name: "Courtyard",
+            class: "Courtyard",
+            properties: {
+                "par": Int(9),
+                "title": String("Scholar\'s Rock"),
+            },
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(48.0, 48.0),
+                "position": Vec2(48.0, 112.0),
+                "rows": Array([
+                    String("########"),
+                    String("#......#"),
+                    String("#..#...#"),
+                    String("#......#"),
+                    String("##.....#"),
+                    String("#..#...#"),
+                    String("########"),
+                ]),
+                "tile_set": String("courtyard.etileset"),
+            },
+        ),
+        (
+            name: "Gate",
+            parent: ".",
+            instance: "pieces/gate.escene",
+            properties: {
+                "position": Vec2(240.0, 112.0),
+            },
+        ),
+        (
+            name: "Stone",
+            parent: ".",
+            instance: "pieces/stone.escene",
+            properties: {
+                "position": Vec2(144.0, 160.0),
+            },
+        ),
+        (
+            name: "Lantern",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(240.0, 256.0),
+            },
+        ),
+        (
+            name: "Spirit",
+            parent: ".",
+            instance: "pieces/spirit.escene",
+            properties: {
+                "position": Vec2(144.0, 352.0),
+            },
+        ),
+    ],
+)

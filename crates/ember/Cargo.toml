@@ -1,0 +1,26 @@
+[package]
+name = "ember"
+version.workspace = true
+edition.workspace = true
+description = "Ember, a 2D game engine in Rust: the facade crate a game depends on."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-scene.workspace = true
+ember-ui.workspace = true
+ember-assets.workspace = true
+ember-servers.workspace = true
+ember-input.workspace = true
+ember-render-macroquad.workspace = true
+ember-audio-macroquad.workspace = true
+ember-macros.workspace = true
+ember-stdlib.workspace = true
+glam.workspace = true
+
+# Run hello_scene's headless tests with the workspace.
+[[example]]
+name = "hello_scene"
+test = true

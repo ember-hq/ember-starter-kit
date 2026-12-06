@@ -1,0 +1,10 @@
+/target/
+**/target/
+**/dist/
+*.rs.bk
+.DS_Store
+.vscode/
+.idea/
+
+# Saved game progress
+**/progress.ron

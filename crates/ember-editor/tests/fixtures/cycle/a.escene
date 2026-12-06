@@ -1,0 +1,15 @@
+(
+    format: 1,
+    uid: "uid://cycle_a",
+    nodes: [
+        (
+            name: "A",
+            class: "Player",
+        ),
+        (
+            name: "B",
+            parent: ".",
+            instance: "b.escene",
+        ),
+    ],
+)

@@ -1,0 +1,11 @@
+name: Question
+description: How do I…? Why does…? Something the docs do not answer.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you are trying to do, and what you tried or read so far.
+    validations:
+      required: true

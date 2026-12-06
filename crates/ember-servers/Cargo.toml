@@ -1,0 +1,12 @@
+[package]
+name = "ember-servers"
+version.workspace = true
+edition.workspace = true
+description = "Ember's server traits (rendering, audio, cameras) and their mocks for headless tests."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+glam.workspace = true

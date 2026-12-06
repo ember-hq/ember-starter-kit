@@ -1,0 +1,84 @@
+# On a version tag (v0.2.1, v0.3.0-rc.1, ...): builds Moon Gate for
+# Linux, macOS and Windows and for the web, and attaches the zips to a
+# draft GitHub Release. Publish the draft by hand; publishing also runs
+# the Pages workflow.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  native:
+    name: Moon Gate (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux, bin: moon-gate }
+          - { os: macos-latest, name: macos, bin: moon-gate }
+          - { os: windows-latest, name: windows, bin: moon-gate.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p moon-gate
+      - name: Zip
+        shell: bash
+        run: |
+          dir="moon-gate-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          mkdir "$dir"
+          cp "target/release/${{ matrix.bin }}" LICENSE-MIT LICENSE-APACHE "$dir/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "$dir.zip" "$dir" > /dev/null
+          else
+            zip -qr "$dir.zip" "$dir"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.name }}
+          path: moon-gate-*.zip
+
+  web:
+    name: Moon Gate (web)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: binaryen (wasm-opt)
+        run: sudo apt-get update && sudo apt-get install -y binaryen
+      - run: games/moon-gate/tools/build-web.sh
+      - name: Zip
+        run: cd games/moon-gate/dist/web && zip -qr "$GITHUB_WORKSPACE/moon-gate-${GITHUB_REF_NAME}-web.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: moon-gate-*.zip
+
+  release:
+    needs: [native, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: false
+          files: dist/*.zip

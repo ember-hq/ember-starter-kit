@@ -1,0 +1,8 @@
+# Files allowed to import macroquad/miniquad outside the two backend
+# crates (ADR-033). One path per line; a file or a folder prefix.
+#
+# The permanent backends (ember-render-macroquad, ember-audio-macroquad)
+# are skipped by path in check_macroquad.rs and are not listed here.
+#
+# The list is empty: every engine crate and game goes through the servers.
+# An entry is only ever removed.

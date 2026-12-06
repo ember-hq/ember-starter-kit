@@ -1,0 +1,80 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_level_2_09",
+    nodes: [
+        (
+            name: "Courtyard",
+            class: "Courtyard",
+            properties: {
+                "par": Int(13),
+                "title": String("Garden of Stones"),
+            },
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(48.0, 48.0),
+                "position": Vec2(0.0, 136.0),
+                "rows": Array([
+                    String("##########"),
+                    String("###.#....#"),
+                    String("#..#..#..#"),
+                    String("#........#"),
+                    String("#........#"),
+                    String("##########"),
+                ]),
+                "tile_set": String("courtyard.etileset"),
+            },
+        ),
+        (
+            name: "Gate",
+            parent: ".",
+            instance: "pieces/gate.escene",
+            properties: {
+                "position": Vec2(336.0, 136.0),
+            },
+        ),
+        (
+            name: "Lantern1",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(240.0, 184.0),
+            },
+        ),
+        (
+            name: "Stone1",
+            parent: ".",
+            instance: "pieces/stone.escene",
+            properties: {
+                "position": Vec2(288.0, 184.0),
+            },
+        ),
+        (
+            name: "Stone2",
+            parent: ".",
+            instance: "pieces/stone.escene",
+            properties: {
+                "position": Vec2(192.0, 280.0),
+            },
+        ),
+        (
+            name: "Lantern2",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(48.0, 328.0),
+            },
+        ),
+        (
+            name: "Spirit",
+            parent: ".",
+            instance: "pieces/spirit.escene",
+            properties: {
+                "position": Vec2(384.0, 328.0),
+            },
+        ),
+    ],
+)

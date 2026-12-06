@@ -1,0 +1,13 @@
+[package]
+name = "ember-core"
+version.workspace = true
+edition.workspace = true
+description = "Ember's core: math, colour, time, Object, ClassDB, variants and the main loop. No graphics."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+ron.workspace = true

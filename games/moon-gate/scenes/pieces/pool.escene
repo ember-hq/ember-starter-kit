@@ -1,0 +1,14 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_piece_pool",
+    nodes: [
+        (
+            name: "Pool",
+            class: "Pool",
+            properties: {
+                "pair": Int(1),
+                "position": Vec2(0.0, 0.0),
+            },
+        ),
+    ],
+)

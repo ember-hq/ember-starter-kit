@@ -1,0 +1,24 @@
+(
+    format: 1,
+    uid: "uid://brush_fixture",
+    nodes: [
+        (
+            name: "Player",
+            class: "Player",
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(16.0, 16.0),
+                "rows": Array([
+                    String("####"),
+                    String("#..#"),
+                    String("####"),
+                ]),
+                "tile_set": String("tiles.etileset"),
+            },
+        ),
+    ],
+)

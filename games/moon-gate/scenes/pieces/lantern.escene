@@ -1,0 +1,13 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_piece_lantern",
+    nodes: [
+        (
+            name: "Lantern",
+            class: "Lantern",
+            properties: {
+                "position": Vec2(0.0, 0.0),
+            },
+        ),
+    ],
+)

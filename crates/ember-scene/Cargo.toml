@@ -1,0 +1,21 @@
+[package]
+name = "ember-scene"
+version.workspace = true
+edition.workspace = true
+description = "Ember's node tree: signals, groups, .escene scenes, tile maps, sprites, scene changes."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-servers.workspace = true
+ember-assets.workspace = true
+ember-input.workspace = true
+slotmap.workspace = true
+glam.workspace = true
+serde.workspace = true
+ron.workspace = true
+
+[dev-dependencies]
+ember-macros.workspace = true

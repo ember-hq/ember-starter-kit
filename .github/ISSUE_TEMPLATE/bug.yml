@@ -1,0 +1,24 @@
+name: Bug
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Paste errors as text.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The command you ran, or a few lines of code.
+      render: shell
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS, `rustc --version`, and the browser for the web build.
+    validations:
+      required: true

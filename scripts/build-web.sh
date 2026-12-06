@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Shared web (wasm32) build for any Ember game (ADR-058).
+#
+# Usage:
+#     scripts/build-web.sh <crate> [options]
+#
+#   <crate>            the game's package name; its folder is games/<crate>
+#                      and its wasm file <crate>.wasm (bin name = crate name)
+#
+# Options:
+#   --out <dir>        output folder            (default: games/<crate>/dist/web)
+#   --assets <dir>     copy <dir> to <out>/assets (repeatable: merged)
+#   --exclude <name>   delete <out>/assets/<name> after copying (repeatable)
+#   --copy <file>      copy one more file next to index.html (repeatable)
+#   --no-opt           skip wasm-opt even if it is installed
+#
+# Output (<out>/):
+#   index.html         games/<crate>/web/index.html
+#   mq_js_bundle.js    the macroquad JS glue for the version in Cargo.lock
+#   ember_storage.js   crates/ember-stdlib/web/ember_storage.js (localStorage plugin)
+#   <crate>.wasm       release build, wasm-opt -Oz when available
+#   assets/            only with --assets
+#
+# Each game's tools/build-web.sh is a thin wrapper around this script, so
+# `make web GAME=<crate>` keeps working.
+
+set -euo pipefail
+
+usage() {
+    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+WORKSPACE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TARGET=wasm32-unknown-unknown
+
+[ $# -ge 1 ] || usage 1
+case "$1" in -h|--help) usage 0 ;; -*) echo "ERROR: the crate comes first"; usage 1 ;; esac
+CRATE="$1"
+shift
+
+CRATE_DIR="$WORKSPACE_DIR/games/$CRATE"
+OUT="$CRATE_DIR/dist/web"
+ASSETS=()
+EXCLUDES=()
+COPIES=()
+OPT=1
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --out)     OUT="$2"; shift 2 ;;
+        --assets)  ASSETS+=("$2"); shift 2 ;;
+        --exclude) EXCLUDES+=("$2"); shift 2 ;;
+        --copy)    COPIES+=("$2"); shift 2 ;;
+        --no-opt)  OPT=0; shift ;;
+        -h|--help) usage 0 ;;
+        *) echo "ERROR: unknown option '$1'"; usage 1 ;;
+    esac
+done
+
+SHELL_HTML="$CRATE_DIR/web/index.html"
+PLUGIN="$WORKSPACE_DIR/crates/ember-stdlib/web/ember_storage.js"
+WASM_SRC="$WORKSPACE_DIR/target/$TARGET/release/$CRATE.wasm"
+
+[ -f "$CRATE_DIR/Cargo.toml" ] || { echo "ERROR: no crate at $CRATE_DIR"; exit 1; }
+[ -f "$SHELL_HTML" ] || { echo "ERROR: missing HTML shell $SHELL_HTML"; exit 1; }
+
+# The storage plugin must load after mq_js_bundle.js (it calls
+# miniquad_add_plugin) and before load("<crate>.wasm").
+bundle_line="$(grep -n 'src="mq_js_bundle.js"' "$SHELL_HTML" | head -n 1 | cut -d: -f1 || true)"
+plugin_line="$(grep -n 'src="ember_storage.js"' "$SHELL_HTML" | head -n 1 | cut -d: -f1 || true)"
+if [ -z "$bundle_line" ] || [ -z "$plugin_line" ] || [ "$plugin_line" -le "$bundle_line" ]; then
+    echo "ERROR: $SHELL_HTML must load mq_js_bundle.js, then ember_storage.js:"
+    echo '    <script src="mq_js_bundle.js"></script>'
+    echo '    <script src="ember_storage.js"></script>'
+    exit 1
+fi
+
+# ─── 1. The wasm32 target ───
+if ! rustup target list --installed | grep -q "$TARGET"; then
+    echo "→ Installing the $TARGET target…"
+    rustup target add "$TARGET"
+fi
+
+# ─── 2. Release build ───
+echo "→ Building ${CRATE} for ${TARGET}…"
+(cd "$WORKSPACE_DIR" && cargo build --release --target "$TARGET" -p "$CRATE")
+[ -f "$WASM_SRC" ] || { echo "ERROR: wasm binary not found at $WASM_SRC"; exit 1; }
+
+# ─── 3. Fresh output folder ───
+rm -rf "$OUT"
+mkdir -p "$OUT"
+cp "$WASM_SRC" "$OUT/$CRATE.wasm"
+
+# ─── 4. mq_js_bundle.js for the EXACT locked macroquad version ───
+#
+# The JS glue must match the compiled macroquad. The version comes from
+# Cargo.lock (never hardcoded), and the file from, in order:
+#   1. the cargo registry (canonical source),
+#   2. a version-keyed cache in target/web-cache/ (cannot go stale),
+#   3. a CDN download of that exact version (then cached).
+MQ_VERSION="$(awk '/^name = "macroquad"$/{getline; gsub(/[^0-9.]/,"",$3); print $3; exit}' \
+    "$WORKSPACE_DIR/Cargo.lock")"
+[ -n "$MQ_VERSION" ] || { echo "ERROR: could not read the macroquad version from Cargo.lock"; exit 1; }
+
+CACHE_DIR="$WORKSPACE_DIR/target/web-cache"
+CACHE="$CACHE_DIR/mq_js_bundle-${MQ_VERSION}.js"
+REGISTRY_BUNDLE="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" \
+    -path "*macroquad-${MQ_VERSION}/js/mq_js_bundle.js" -type f 2>/dev/null | head -n 1 || true)"
+
+if [ -n "$REGISTRY_BUNDLE" ] && [ -f "$REGISTRY_BUNDLE" ]; then
+    echo "→ mq_js_bundle.js ← cargo registry (macroquad $MQ_VERSION)"
+    cp "$REGISTRY_BUNDLE" "$OUT/mq_js_bundle.js"
+elif [ -f "$CACHE" ]; then
+    echo "→ mq_js_bundle.js ← cache (macroquad $MQ_VERSION)"
+    cp "$CACHE" "$OUT/mq_js_bundle.js"
+else
+    echo "→ mq_js_bundle.js ← download (macroquad $MQ_VERSION)"
+    mkdir -p "$CACHE_DIR"
+    if curl -L --fail --silent --show-error -o "$CACHE" \
+        "https://cdn.jsdelivr.net/gh/not-fl3/macroquad@${MQ_VERSION}/js/mq_js_bundle.js"; then
+        cp "$CACHE" "$OUT/mq_js_bundle.js"
+    else
+        rm -f "$CACHE"
+        echo "ERROR: could not fetch mq_js_bundle.js for macroquad $MQ_VERSION."
+        echo "  Save js/mq_js_bundle.js from github.com/not-fl3/macroquad at tag"
+        echo "  v$MQ_VERSION to $CACHE, then re-run."
+        exit 1
+    fi
+fi
+
+# ─── 5. HTML shell, storage plugin, extra files ───
+cp "$SHELL_HTML" "$OUT/index.html"
+cp "$PLUGIN" "$OUT/ember_storage.js"
+for f in ${COPIES[@]+"${COPIES[@]}"}; do
+    [ -f "$f" ] || { echo "ERROR: --copy $f: no such file"; exit 1; }
+    cp "$f" "$OUT/"
+done
+
+# ─── 6. Assets (optional) ───
+for dir in ${ASSETS[@]+"${ASSETS[@]}"}; do
+    [ -d "$dir" ] || { echo "ERROR: --assets $dir: no such folder"; exit 1; }
+    mkdir -p "$OUT/assets"
+    cp -R "$dir/." "$OUT/assets/"
+done
+for name in ${EXCLUDES[@]+"${EXCLUDES[@]}"}; do
+    rm -rf "${OUT:?}/assets/$name"
+done
+
+# ─── 7. wasm-opt (optional) ───
+if [ "$OPT" = 1 ] && command -v wasm-opt >/dev/null 2>&1; then
+    echo "→ Running wasm-opt -Oz…"
+    wasm-opt -Oz "$OUT/$CRATE.wasm" -o "$OUT/$CRATE.wasm"
+elif [ "$OPT" = 1 ]; then
+    echo "ℹ️  wasm-opt not found, skipping (brew install binaryen)."
+fi
+
+# ─── 8. Report ───
+echo ""
+echo "✅ Web bundle ready: $OUT"
+du -sh "$OUT"
+ls -la "$OUT"

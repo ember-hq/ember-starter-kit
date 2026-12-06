@@ -1,0 +1,15 @@
+[package]
+name = "ember-ui"
+version.workspace = true
+edition.workspace = true
+description = "Ember's UI nodes: buttons, labels, containers, focus, scrolling."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-input.workspace = true
+ember-scene.workspace = true
+ember-servers.workspace = true
+glam.workspace = true

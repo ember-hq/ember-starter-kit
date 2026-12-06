@@ -1,0 +1,13 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_piece_spirit",
+    nodes: [
+        (
+            name: "Spirit",
+            class: "Spirit",
+            properties: {
+                "position": Vec2(0.0, 0.0),
+            },
+        ),
+    ],
+)

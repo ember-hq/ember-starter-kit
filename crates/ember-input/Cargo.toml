@@ -1,0 +1,13 @@
+[package]
+name = "ember-input"
+version.workspace = true
+edition.workspace = true
+description = "Ember's per-frame input snapshot and action maps: keys, gamepad, mouse, touch, swipes."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+ron.workspace = true

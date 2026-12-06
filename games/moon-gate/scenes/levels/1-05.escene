@@ -1,0 +1,63 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_level_1_05",
+    nodes: [
+        (
+            name: "Courtyard",
+            class: "Courtyard",
+            properties: {
+                "par": Int(8),
+                "title": String("Narrow Hall"),
+            },
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(48.0, 48.0),
+                "position": Vec2(48.0, 160.0),
+                "rows": Array([
+                    String("########"),
+                    String("#......#"),
+                    String("#...#..#"),
+                    String("#....#.#"),
+                    String("########"),
+                ]),
+                "tile_set": String("courtyard.etileset"),
+            },
+        ),
+        (
+            name: "Gate",
+            parent: ".",
+            instance: "pieces/gate.escene",
+            properties: {
+                "position": Vec2(96.0, 160.0),
+            },
+        ),
+        (
+            name: "Spirit",
+            parent: ".",
+            instance: "pieces/spirit.escene",
+            properties: {
+                "position": Vec2(96.0, 208.0),
+            },
+        ),
+        (
+            name: "Lantern1",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(240.0, 304.0),
+            },
+        ),
+        (
+            name: "Lantern2",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(336.0, 304.0),
+            },
+        ),
+    ],
+)

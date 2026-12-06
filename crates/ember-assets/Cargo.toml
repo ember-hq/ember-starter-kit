@@ -1,0 +1,15 @@
+[package]
+name = "ember-assets"
+version.workspace = true
+edition.workspace = true
+description = "Ember's AssetServer: textures, fonts, clips and scenes by path or uid, with hot reload."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-servers.workspace = true
+serde.workspace = true
+ron.workspace = true
+png.workspace = true

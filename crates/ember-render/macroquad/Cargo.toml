@@ -1,0 +1,15 @@
+[package]
+name = "ember-render-macroquad"
+version.workspace = true
+edition.workspace = true
+description = "Ember's rendering backend and window runner on macroquad."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ember-servers.workspace = true
+ember-input.workspace = true
+macroquad.workspace = true
+glam.workspace = true

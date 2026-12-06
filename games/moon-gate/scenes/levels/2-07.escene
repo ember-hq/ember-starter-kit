@@ -1,0 +1,73 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_level_2_07",
+    nodes: [
+        (
+            name: "Courtyard",
+            class: "Courtyard",
+            properties: {
+                "par": Int(10),
+                "title": String("Bamboo Screen"),
+            },
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(48.0, 48.0),
+                "position": Vec2(24.0, 112.0),
+                "rows": Array([
+                    String("#########"),
+                    String("##....#.#"),
+                    String("#...#...#"),
+                    String("#...#...#"),
+                    String("#...#...#"),
+                    String("#.......#"),
+                    String("#########"),
+                ]),
+                "tile_set": String("courtyard.etileset"),
+            },
+        ),
+        (
+            name: "Gate",
+            parent: ".",
+            instance: "pieces/gate.escene",
+            properties: {
+                "position": Vec2(168.0, 208.0),
+            },
+        ),
+        (
+            name: "Lantern1",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(360.0, 256.0),
+            },
+        ),
+        (
+            name: "Spirit",
+            parent: ".",
+            instance: "pieces/spirit.escene",
+            properties: {
+                "position": Vec2(120.0, 304.0),
+            },
+        ),
+        (
+            name: "Stone",
+            parent: ".",
+            instance: "pieces/stone.escene",
+            properties: {
+                "position": Vec2(264.0, 304.0),
+            },
+        ),
+        (
+            name: "Lantern2",
+            parent: ".",
+            instance: "pieces/lantern.escene",
+            properties: {
+                "position": Vec2(360.0, 304.0),
+            },
+        ),
+    ],
+)

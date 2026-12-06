@@ -1,0 +1,24 @@
+[package]
+name = "ember-editor"
+version.workspace = true
+edition.workspace = true
+description = "Ember's scene editor: outline, inspector, tile brush, instances, Play / Stop."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember-assets.workspace = true
+ember-core.workspace = true
+ember-macros.workspace = true
+ember-scene.workspace = true
+ember-servers.workspace = true
+ember-input.workspace = true
+ember-ui.workspace = true
+ember-render-macroquad.workspace = true
+ember-audio-macroquad.workspace = true
+glam.workspace = true
+
+[[bin]]
+name = "ember-editor"
+path = "src/main.rs"
