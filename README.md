@@ -51,7 +51,7 @@ find:
 - **B**, in the hearth, opens the **bench**: add afterglows, each a node
   with a script, until the frame rate drops.
 
-![The bench: 1,100 afterglows on one screen](docs/media/afterglow-bench.png)
+![The bench: 1,000 afterglows on one screen](docs/media/afterglow-bench.png)
 
 [games/afterglow/README.md](games/afterglow/README.md) has the keys and how
 to report a result.
