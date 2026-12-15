@@ -1,8 +1,9 @@
 //! ADR-045: every edit is an undoable command, and a save after
 //! edits keeps the scene's connections pointing at the right nodes.
 
+mod nodes;
+
 use ember_core::Variant;
-use ember_editor::nodes;
 use ember_editor::{Command, Document, EditorError};
 use std::path::PathBuf;
 
@@ -169,5 +170,60 @@ fn a_new_edit_drops_the_redo_tail_and_dirty_tracks_the_save() {
 
 #[test]
 fn addable_classes_come_from_the_class_db() {
-    assert_eq!(open().addable_classes(), ["Player", "Sprite"]);
+    let doc = open();
+    // The built-in library by group (ADR-069), then the game's own.
+    assert_eq!(
+        doc.addable_groups(),
+        [
+            (
+                "Node",
+                vec!["Node", "Timer", "Tween", "AudioPlayer", "MusicPlayer"]
+            ),
+            (
+                "Node2D",
+                vec!["Node2D", "Camera2D", "Path2D", "PathFollow2D"]
+            ),
+            (
+                "CanvasItem",
+                vec![
+                    "Sprite",
+                    "AnimatedSprite",
+                    "TileMap",
+                    "Shape2D",
+                    "Label2D",
+                    "Particles2D"
+                ]
+            ),
+            (
+                "Physics",
+                vec![
+                    "CollisionShape2D",
+                    "Area2D",
+                    "StaticBody2D",
+                    "KinematicBody2D"
+                ]
+            ),
+            ("UI", vec!["CanvasLayer"]),
+            ("Game", vec!["Block", "Player"]),
+        ]
+    );
+    let flat: Vec<_> = doc
+        .addable_groups()
+        .into_iter()
+        .flat_map(|(_, c)| c)
+        .collect();
+    assert_eq!(doc.addable_classes(), flat);
+}
+
+#[test]
+fn a_game_class_without_the_library_is_listed_alone() {
+    use ember_scene::ClassDbNodes;
+    let mut db = ember_core::ClassDB::new();
+    db.register_node::<nodes::Player>();
+    let scene = ember_scene::PackedScene::from_ron(
+        r#"(format: 1, uid: "uid://only", nodes: [(name: "P", class: "Player")])"#,
+    )
+    .unwrap();
+    let doc = Document::from_scene(&scene, db).unwrap();
+    assert_eq!(doc.addable_groups(), [("Game", vec!["Player"])]);
 }

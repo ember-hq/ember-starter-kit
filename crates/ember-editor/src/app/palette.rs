@@ -1,9 +1,11 @@
 //! The tile palette (ADR-055): a strip over the bottom of the preview,
 //! shown while the selection is a `TileMap`. It holds the brush tools
-//! (Select, Paint, Erase, Pick) and one button per tile of the map's
-//! set, each with its colour swatch. Clicks become
-//! `CommandRequested(Tool | Tile)`; the painting itself is done by
-//! `EditorApp` on the preview.
+//! (Select, Paint, Erase, Pick), a Terrain switch when the map's set has
+//! an autotile rule (ADR-079), and one button per tile of the map's set,
+//! each with its colour swatch, wrapped into rows that scroll when a
+//! large set needs more (a big set shows symbols only). Clicks become
+//! `CommandRequested(Tool | Tile | TerrainBrush)`; the painting itself
+//! is done by `EditorApp` on the preview.
 
 use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
 use super::{
@@ -17,8 +19,13 @@ use ember_scene::{NodeContext, NodeId, NodeTree};
 use ember_ui::prelude::*;
 use glam::Vec2;
 
-/// Height of the palette strip.
-pub const PALETTE_H: f32 = 72.0;
+/// Height of the palette strip: the tools row and three rows of tiles.
+pub const PALETTE_H: f32 = 12.0 + 4.0 * ROW_H + 3.0 * 4.0;
+/// Tile rows shown before the list scrolls.
+const TILE_ROWS: f32 = 3.0;
+const NO_SET: &str = "No tile set: name an .etileset in `tile_set`";
+/// A set with more tiles than this shows their symbols only.
+const NAMED_UP_TO: usize = 12;
 const SWATCH: f32 = 12.0;
 /// The "TOOLS" / "TILES" captions' column.
 const CAPTION_W: f32 = 48.0;
@@ -60,11 +67,10 @@ impl Tool {
     }
 }
 
-/// The palette's area, over the bottom of the preview.
+/// The palette's area: under the preview, at the bottom of the centre
+/// column (the preview shrinks while it shows).
 pub fn palette_rect(layout: &EditorLayout) -> Rect {
-    let preview = layout.preview();
-    let h = PALETTE_H.min(preview.h);
-    Rect::new(preview.x, preview.y + preview.h - h, preview.w, h)
+    layout.palette_strip()
 }
 
 #[derive(Node, Clone, Debug)]
@@ -74,16 +80,21 @@ pub struct Palette {
     pub panel: NodeId,
     /// `(button, tool)`.
     pub tools: Vec<(NodeId, Tool)>,
-    /// The row of tile buttons, rebuilt when the map or its set changes.
+    /// Paint and erase terrain with the set's autotile rule (shown only
+    /// when the set has one).
+    pub terrain: NodeId,
+    /// The rows of tile buttons (a column of rows in a scroll box),
+    /// rebuilt when the map, its set or the strip's width changes.
     pub list: NodeId,
     /// `(button, symbol)` per tile.
     pub tiles: Vec<(NodeId, char)>,
-    /// What each tile entry was spawned as: `(row hbox)`.
+    /// The rows spawned in `list`, to despawn on a rebuild.
     pub entries: Vec<NodeId>,
     /// "no tile set" note, shown when the map has none.
     pub note: NodeId,
-    /// The map and symbols the tile buttons show.
-    pub shown: Option<(NodeId, Vec<char>)>,
+    /// The map, symbols and width (whole pixels) the tile rows were
+    /// built for.
+    pub shown: Option<(NodeId, Vec<char>, u32)>,
 }
 
 impl Palette {
@@ -97,7 +108,14 @@ impl Palette {
                 .with_border(1.0, Some(SEPARATOR))
                 .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
         );
-        let column = add(tree, panel, VBox::new().with_spacing(4.0));
+        // The column fills the strip, so the tile rows get its width.
+        let column = add(
+            tree,
+            panel,
+            VBox::new()
+                .with_spacing(4.0)
+                .with_anchors(Anchors::FULL_RECT),
+        );
         let bar = add(tree, column, HBox::new().with_spacing(2.0));
         add(
             tree,
@@ -114,17 +132,31 @@ impl Palette {
                 (add(tree, bar, b), t)
             })
             .collect();
+        let terrain = add(
+            tree,
+            bar,
+            Button::new("Terrain")
+                .flat()
+                .with_min_size(Vec2::new(0.0, ROW_H)),
+        );
         let tiles_row = add(tree, column, HBox::new().with_spacing(2.0));
         add(
             tree,
             tiles_row,
             style::caption("Tiles").with_min_size(Vec2::new(CAPTION_W, ROW_H)),
         );
-        let list = add(tree, tiles_row, HBox::new().with_spacing(6.0));
+        let scroll = add(
+            tree,
+            tiles_row,
+            ScrollContainer::new()
+                .with_min_size(Vec2::new(0.0, TILE_ROWS * ROW_H + (TILE_ROWS - 1.0) * 4.0))
+                .expanding(),
+        );
+        let list = add(tree, scroll, VBox::new().with_spacing(4.0));
         let note = add(
             tree,
             tiles_row,
-            Label::new("No tile set: name an .etileset in `tile_set`")
+            Label::new(NO_SET)
                 .with_color(theme.text_dim)
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
@@ -133,6 +165,7 @@ impl Palette {
             name: "Palette".into(),
             panel,
             tools,
+            terrain,
             list,
             tiles: Vec::new(),
             entries: Vec::new(),
@@ -143,7 +176,7 @@ impl Palette {
         palette
     }
 
-    /// Fit the strip to the bottom of `layout`'s preview.
+    /// Fit the strip to the bottom of `layout`'s centre column.
     pub fn place(&self, tree: &mut NodeTree, layout: &EditorLayout) {
         pin_panel(tree, self.panel, palette_rect(layout), layout.window);
     }
@@ -153,7 +186,9 @@ impl Palette {
     }
 
     /// Show the palette for `map` (hide it for `None`), with `tool` and
-    /// `tile` marked.
+    /// `tile` marked, and the Terrain switch `terrain` when the map's set
+    /// has an autotile rule. `width` is the strip's: the tiles wrap in it.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ctx: &mut NodeContext,
@@ -161,6 +196,8 @@ impl Palette {
         map: Option<NodeId>,
         tool: Tool,
         tile: Option<char>,
+        terrain: bool,
+        width: f32,
     ) {
         let tree = ctx.tree();
         set_visible(tree, self.panel, map.is_some());
@@ -171,40 +208,82 @@ impl Palette {
         let symbols: Vec<char> =
             set.map_or_else(Vec::new, |s| s.tiles.iter().map(|t| t.symbol).collect());
         if let Some(l) = node_mut::<Label>(tree, self.note) {
+            // A hidden label still takes its room in the row: empty it so
+            // the tiles get the width.
             l.base_mut().visible = set.is_none();
+            l.text = if set.is_none() {
+                NO_SET.into()
+            } else {
+                String::new()
+            };
         }
-        if self.shown.as_ref() != Some(&(map, symbols.clone())) {
+        let key = (map, symbols.clone(), width.max(0.0) as u32);
+        if self.shown.as_ref() != Some(&key) {
             for &e in &self.entries {
                 ctx.despawn(e);
             }
             self.entries.clear();
             self.tiles.clear();
             if let Some(set) = doc.tile_map(map).and_then(|m| m.tile_set()) {
+                let named = set.tiles.len() <= NAMED_UP_TO;
+                // The room right of the caption, inside the padding.
+                let room = width - 16.0 - CAPTION_W - 2.0 - 12.0;
+                let mut row: Option<NodeId> = None;
+                let mut used = 0.0;
+                let gap = if named { 6.0 } else { 2.0 };
                 for t in &set.tiles {
-                    let entry = ctx.spawn_child(
-                        self.list,
-                        HBox::new().with_padding(Margins::new(0.0, 6.0, 0.0, 6.0)),
-                    );
-                    ctx.spawn_child(
-                        entry,
-                        Panel::new()
-                            .with_background(t.color)
-                            .with_border(1.0, Some(Color::new(1.0, 1.0, 1.0, 0.35)))
-                            .with_min_size(Vec2::splat(SWATCH)),
-                    );
+                    let text = if named {
+                        tile_text(t.symbol, &t.name)
+                    } else {
+                        t.symbol.to_string()
+                    };
+                    let w = entry_width(ctx, &text, named);
+                    let target = match row {
+                        Some(r) if used + w <= room => r,
+                        _ => {
+                            let r = ctx.spawn_child(self.list, HBox::new().with_spacing(gap));
+                            self.entries.push(r);
+                            used = 0.0;
+                            r
+                        }
+                    };
+                    row = Some(target);
+                    used += w + gap;
+                    // A named tile gets its colour swatch; a big set's
+                    // symbols go bare, to fit more in a row.
+                    let parent = if named {
+                        let entry = ctx.spawn_child(
+                            target,
+                            HBox::new().with_padding(Margins::new(0.0, 6.0, 0.0, 6.0)),
+                        );
+                        ctx.spawn_child(
+                            entry,
+                            Panel::new()
+                                .with_background(t.color)
+                                .with_border(1.0, Some(Color::new(1.0, 1.0, 1.0, 0.35)))
+                                .with_min_size(Vec2::splat(SWATCH)),
+                        );
+                        entry
+                    } else {
+                        target
+                    };
                     let b = ctx.spawn_child(
-                        entry,
-                        Button::new(tile_text(t.symbol, &t.name))
+                        parent,
+                        Button::new(text)
                             .flat()
                             .with_min_size(Vec2::new(0.0, ROW_H)),
                     );
-                    self.entries.push(entry);
                     self.tiles.push((b, t.symbol));
                 }
             }
-            self.shown = Some((map, symbols));
+            self.shown = Some(key);
         }
+        let has_rule = doc.autotile(map).is_some();
         let tree = ctx.tree();
+        if let Some(b) = node_mut::<Button>(tree, self.terrain) {
+            b.base_mut().visible = has_rule;
+            b.set_selected(has_rule && terrain);
+        }
         for &(b, t) in &self.tools {
             if let Some(b) = node_mut::<Button>(tree, b) {
                 b.set_selected(t == tool);
@@ -222,10 +301,27 @@ impl Palette {
         if let Some(&(_, t)) = self.tools.iter().find(|(b, _)| *b == button) {
             return Some(EditorCommand::Tool(t));
         }
+        if button == self.terrain {
+            return Some(EditorCommand::TerrainBrush);
+        }
         self.tiles
             .iter()
             .find(|(b, _)| *b == button)
             .map(|&(_, c)| EditorCommand::Tile(c))
+    }
+}
+
+/// How wide a tile entry is: its flat button around `text` as the
+/// backend's font measures it, and for a named tile its swatch and
+/// padding. The rows wrap on it.
+fn entry_width(ctx: &mut NodeContext, text: &str, named: bool) -> f32 {
+    let theme = style::theme();
+    let text_w = ctx.render().measure_text(text, theme.font_size).width;
+    let button = text_w + 2.0 * theme.button_padding.x;
+    if named {
+        6.0 + SWATCH + 2.0 + button + 6.0
+    } else {
+        button
     }
 }
 

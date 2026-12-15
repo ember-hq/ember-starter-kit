@@ -21,17 +21,26 @@ use std::collections::HashMap;
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use ember_servers::{
-    Camera2d, ClipStack, FontId, RenderFeature, RenderingServer, ServerError, TextMetrics,
-    TextureFilter, TextureId,
+    Camera2d, Circle, ClipStack, FontId, RenderFeature, RenderingServer, ServerError, TextMetrics,
+    TextureFilter, TextureId, TransformStack,
 };
-use glam::Vec2;
+use glam::{Affine2, Vec2};
 use macroquad::prelude::*;
 
+use crate::batch;
 use crate::convert::{color_to_mq, rect_to_mq};
 
 pub struct MacroquadRenderer {
     viewport: Rect,
+    /// The camera games set (ADR-040).
     camera: Camera2d,
+    /// The camera draw calls use: `camera` with the node transform
+    /// folded in, or the identity while a model matrix carries both
+    /// (ADR-064).
+    draw_cam: Camera2d,
+    transforms: TransformStack,
+    /// True while this renderer has a model matrix pushed on macroquad.
+    model_pushed: bool,
     current_z: f32,
     textures: HashMap<TextureId, Texture2D>,
     fonts: HashMap<FontId, Font>,
@@ -40,6 +49,9 @@ pub struct MacroquadRenderer {
     default_font: Option<FontId>,
     capabilities: Vec<RenderFeature>,
     clip: ClipStack,
+    /// Reused by `draw_circles` (U5).
+    circle_buffers: (Vec<batch::Point>, Vec<u16>),
+    circle_vertices: Vec<Vertex>,
 }
 
 impl MacroquadRenderer {
@@ -47,6 +59,9 @@ impl MacroquadRenderer {
         Self {
             viewport: Rect::default(),
             camera: Camera2d::IDENTITY,
+            draw_cam: Camera2d::IDENTITY,
+            transforms: TransformStack::new(),
+            model_pushed: false,
             current_z: 0.0,
             textures: HashMap::new(),
             fonts: HashMap::new(),
@@ -55,6 +70,8 @@ impl MacroquadRenderer {
             default_font: None,
             capabilities: vec![RenderFeature::AlphaBlending, RenderFeature::CustomShaders],
             clip: ClipStack::new(),
+            circle_buffers: Default::default(),
+            circle_vertices: Vec::new(),
         }
     }
 
@@ -87,6 +104,50 @@ impl MacroquadRenderer {
         let gl = unsafe { get_internal_gl() };
         gl.quad_gl.scissor(scissor);
     }
+
+    /// Recompute how draws are placed after the camera or the node
+    /// transform changed (ADR-064). A translation plus a positive uniform
+    /// scale folds into `draw_cam`, so the common case draws exactly as
+    /// before; anything else goes through macroquad's model matrix, with
+    /// the camera folded into it.
+    fn sync_transform(&mut self) {
+        let current = self.transforms.current();
+        let folded = self.camera.folded(current);
+        if self.model_pushed {
+            Self::model_matrix(None);
+            self.model_pushed = false;
+        }
+        match folded {
+            Some(cam) => self.draw_cam = cam,
+            None => {
+                self.draw_cam = Camera2d::IDENTITY;
+                Self::model_matrix(Some(self.camera.to_affine() * current));
+                self.model_pushed = true;
+            }
+        }
+    }
+
+    /// Push `m` as macroquad's model matrix, or pop the one pushed.
+    fn model_matrix(m: Option<Affine2>) {
+        // SAFETY: as in `apply_scissor`: main thread, between draw calls,
+        // the reference is not held past this call.
+        let gl = unsafe { get_internal_gl() };
+        match m {
+            Some(m) => gl.quad_gl.push_model_matrix(affine_to_mat4(m)),
+            None => gl.quad_gl.pop_model_matrix(),
+        }
+    }
+}
+
+/// A 2D affine map as the 4×4 matrix macroquad multiplies vertices by.
+fn affine_to_mat4(m: Affine2) -> Mat4 {
+    let (x, y, t) = (m.matrix2.x_axis, m.matrix2.y_axis, m.translation);
+    Mat4::from_cols(
+        Vec4::new(x.x, x.y, 0.0, 0.0),
+        Vec4::new(y.x, y.y, 0.0, 0.0),
+        Vec4::new(0.0, 0.0, 1.0, 0.0),
+        Vec4::new(t.x, t.y, 0.0, 1.0),
+    )
 }
 
 /// A logical clip rect as the GL scissor box `(x, y, w, h)` in physical
@@ -110,6 +171,8 @@ impl RenderingServer for MacroquadRenderer {
         self.viewport = viewport;
         self.clip.clear();
         Self::apply_scissor(None);
+        self.transforms.clear();
+        self.sync_transform();
     }
 
     fn end_frame(&mut self) {
@@ -118,6 +181,10 @@ impl RenderingServer for MacroquadRenderer {
         if self.clip.depth() > 0 {
             self.clip.clear();
             Self::apply_scissor(None);
+        }
+        if self.transforms.depth() > 0 {
+            self.transforms.clear();
+            self.sync_transform();
         }
     }
 
@@ -131,6 +198,7 @@ impl RenderingServer for MacroquadRenderer {
 
     fn set_camera(&mut self, camera: Camera2d) {
         self.camera = camera;
+        self.sync_transform();
     }
 
     fn camera(&self) -> Camera2d {
@@ -159,19 +227,36 @@ impl RenderingServer for MacroquadRenderer {
         self.clip.current()
     }
 
+    fn push_transform(&mut self, t: Affine2) {
+        self.transforms.push(t);
+        self.sync_transform();
+    }
+
+    fn pop_transform(&mut self) {
+        if self.transforms.depth() == 0 {
+            return;
+        }
+        self.transforms.pop();
+        self.sync_transform();
+    }
+
+    fn transform(&self) -> Affine2 {
+        self.transforms.current()
+    }
+
     fn draw_rect(&mut self, rect: Rect, color: Color) {
-        let r = self.camera.rect_to_screen(rect);
+        let r = self.draw_cam.rect_to_screen(rect);
         draw_rectangle(r.x, r.y, r.w, r.h, color_to_mq(color));
     }
 
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
-        let r = self.camera.rect_to_screen(rect);
-        let t = self.camera.length(thickness);
+        let r = self.draw_cam.rect_to_screen(rect);
+        let t = self.draw_cam.length(thickness);
         draw_rectangle_lines(r.x, r.y, r.w, r.h, t, color_to_mq(color));
     }
 
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
-        let r = self.camera.rect_to_screen(rect);
+        let r = self.draw_cam.rect_to_screen(rect);
         draw_rectangle_ex(
             r.x,
             r.y,
@@ -186,14 +271,70 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_circle(&mut self, center: Vec2, radius: f32, color: Color) {
-        let c = self.camera.world_to_screen(center);
-        let r = self.camera.length(radius);
+        let c = self.draw_cam.world_to_screen(center);
+        let r = self.draw_cam.length(radius);
         draw_circle(c.x, c.y, r, color_to_mq(color));
     }
 
+    fn draw_circles(&mut self, circles: &[Circle]) {
+        if circles.is_empty() {
+            return;
+        }
+        // Circles go through the draw camera to screen pixels, unless a
+        // model matrix is pushed (rotation, flips): then its largest axis
+        // says how many pixels a unit of radius covers.
+        let pixels = if self.model_pushed {
+            let m = (self.camera.to_affine() * self.transforms.current()).matrix2;
+            m.x_axis.length().max(m.y_axis.length())
+        } else {
+            1.0
+        };
+        let cam = self.draw_cam;
+        let screen = circles.iter().map(|c| {
+            let p = cam.world_to_screen(c.center);
+            let mq = color_to_mq(c.color);
+            batch::ScreenCircle {
+                x: p.x,
+                y: p.y,
+                radius: cam.length(c.radius),
+                color: [
+                    (mq.r * 255.0) as u8,
+                    (mq.g * 255.0) as u8,
+                    (mq.b * 255.0) as u8,
+                    (mq.a * 255.0) as u8,
+                ],
+            }
+        });
+        let mut verts = std::mem::take(&mut self.circle_vertices);
+        // SAFETY: as in `apply_scissor`: main thread, between draw
+        // calls, the reference is not held past this call.
+        let gl = unsafe { get_internal_gl() };
+        gl.quad_gl.texture(None);
+        gl.quad_gl.draw_mode(DrawMode::Triangles);
+        batch::tessellate(
+            screen,
+            pixels,
+            &mut self.circle_buffers,
+            |points, indices| {
+                verts.clear();
+                verts.extend(points.iter().map(|p| Vertex {
+                    position: vec3(p.x, p.y, 0.0),
+                    uv: vec2(p.u, p.v),
+                    color: p.color,
+                    normal: vec4(0.0, 0.0, 0.0, 0.0),
+                }));
+                gl.quad_gl.geometry(&verts, indices);
+            },
+        );
+        self.circle_vertices = verts;
+    }
+
     fn draw_circle_outline(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color) {
-        let c = self.camera.world_to_screen(center);
-        let (r, t) = (self.camera.length(radius), self.camera.length(thickness));
+        let c = self.draw_cam.world_to_screen(center);
+        let (r, t) = (
+            self.draw_cam.length(radius),
+            self.draw_cam.length(thickness),
+        );
         draw_circle_lines(c.x, c.y, r, t, color_to_mq(color));
     }
 
@@ -205,8 +346,8 @@ impl RenderingServer for MacroquadRenderer {
         rotation: f32,
         color: Color,
     ) {
-        let c = self.camera.world_to_screen(center);
-        let r = self.camera.length(radius);
+        let c = self.draw_cam.world_to_screen(center);
+        let r = self.draw_cam.length(radius);
         draw_poly(
             c.x,
             c.y,
@@ -226,8 +367,11 @@ impl RenderingServer for MacroquadRenderer {
         thickness: f32,
         color: Color,
     ) {
-        let c = self.camera.world_to_screen(center);
-        let (r, t) = (self.camera.length(radius), self.camera.length(thickness));
+        let c = self.draw_cam.world_to_screen(center);
+        let (r, t) = (
+            self.draw_cam.length(radius),
+            self.draw_cam.length(thickness),
+        );
         let deg = rotation.to_degrees();
         draw_poly_lines(c.x, c.y, sides, r, deg, t, color_to_mq(color));
     }
@@ -242,15 +386,18 @@ impl RenderingServer for MacroquadRenderer {
         segments: u8,
         color: Color,
     ) {
-        let c = self.camera.world_to_screen(center);
-        let (r, t) = (self.camera.length(radius), self.camera.length(thickness));
+        let c = self.draw_cam.world_to_screen(center);
+        let (r, t) = (
+            self.draw_cam.length(radius),
+            self.draw_cam.length(thickness),
+        );
         let (from, arc) = (start.to_degrees(), sweep.to_degrees());
         draw_arc(c.x, c.y, segments, r, from, t, arc, color_to_mq(color));
     }
 
     fn draw_ellipse(&mut self, center: Vec2, radii: Vec2, rotation: f32, color: Color) {
-        let c = self.camera.world_to_screen(center);
-        let r = radii * self.camera.zoom;
+        let c = self.draw_cam.world_to_screen(center);
+        let r = radii * self.draw_cam.zoom;
         let deg = rotation.to_degrees();
         draw_ellipse(c.x, c.y, r.x, r.y, deg, color_to_mq(color));
     }
@@ -263,23 +410,23 @@ impl RenderingServer for MacroquadRenderer {
         thickness: f32,
         color: Color,
     ) {
-        let c = self.camera.world_to_screen(center);
-        let (r, t) = (radii * self.camera.zoom, self.camera.length(thickness));
+        let c = self.draw_cam.world_to_screen(center);
+        let (r, t) = (radii * self.draw_cam.zoom, self.draw_cam.length(thickness));
         let deg = rotation.to_degrees();
         draw_ellipse_lines(c.x, c.y, r.x, r.y, deg, t, color_to_mq(color));
     }
 
     fn draw_line(&mut self, a: Vec2, b: Vec2, thickness: f32, color: Color) {
         let (a, b) = (
-            self.camera.world_to_screen(a),
-            self.camera.world_to_screen(b),
+            self.draw_cam.world_to_screen(a),
+            self.draw_cam.world_to_screen(b),
         );
-        let t = self.camera.length(thickness);
+        let t = self.draw_cam.length(thickness);
         draw_line(a.x, a.y, b.x, b.y, t, color_to_mq(color));
     }
 
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
-        let cam = self.camera;
+        let cam = self.draw_cam;
         draw_triangle(
             cam.world_to_screen(a),
             cam.world_to_screen(b),
@@ -292,7 +439,7 @@ impl RenderingServer for MacroquadRenderer {
         let Ok(tex) = self.texture(texture) else {
             return;
         };
-        let dst_mq = self.camera.rect_to_screen(dst);
+        let dst_mq = self.draw_cam.rect_to_screen(dst);
         let src_mq = src.map(rect_to_mq);
         draw_texture_ex(
             tex,
@@ -308,8 +455,8 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
-        let p = self.camera.world_to_screen(pos);
-        let size = self.camera.length(size);
+        let p = self.draw_cam.world_to_screen(pos);
+        let size = self.draw_cam.length(size);
         if let Some(font_id) = self.default_font
             && let Ok(font) = self.font(font_id)
         {
@@ -337,8 +484,8 @@ impl RenderingServer for MacroquadRenderer {
         size: f32,
         color: Color,
     ) {
-        let p = self.camera.world_to_screen(pos);
-        let size = self.camera.length(size);
+        let p = self.draw_cam.world_to_screen(pos);
+        let size = self.draw_cam.length(size);
         let Ok(font_ref) = self.font(font) else {
             return;
         };
@@ -431,6 +578,21 @@ impl RenderingServer for MacroquadRenderer {
 
     fn supports(&self, feature: RenderFeature) -> bool {
         self.capabilities.contains(&feature)
+    }
+}
+
+#[cfg(test)]
+mod transform_tests {
+    use super::*;
+
+    #[test]
+    fn test_affine_to_mat4_maps_points_the_same() {
+        let m =
+            Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.7, Vec2::new(5.0, -1.0));
+        let p = Vec2::new(1.5, -4.0);
+        let want = m.transform_point2(p);
+        let got = affine_to_mat4(m).transform_point3(p.extend(0.0));
+        assert!((got.truncate() - want).length() < 1e-4);
     }
 }
 

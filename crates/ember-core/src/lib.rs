@@ -1,7 +1,10 @@
 pub mod app;
 pub mod class_db;
+pub mod clock;
 pub mod color;
+pub mod config;
 pub mod error;
+pub mod grid;
 pub mod hash;
 pub mod image;
 pub mod io;
@@ -16,6 +19,7 @@ pub use app::GameState;
 pub use class_db::ClassDB;
 pub use color::Color;
 pub use error::CoreError;
+pub use grid::Grid;
 pub use hash::{hash_u32, hash_u32_2, hash_u32_3};
 pub use image::Image;
 pub use main_loop::{FrameStepper, MainLoop};

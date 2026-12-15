@@ -1,0 +1,46 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_gate_start",
+    nodes: [
+        (
+            name: "StartGate",
+            class: "Area2D",
+            script: "scripts/gate.luau",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+                "role": String("start"),
+            },
+        ),
+        (
+            name: "Line",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(6.0, 40.0),
+            },
+        ),
+        (
+            name: "Post",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "position": Vec2(4.0, -6.0),
+                "texture": String("art/gate_start.png"),
+            },
+        ),
+        (
+            name: "Sign",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(0.85, 0.78, 0.72, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(0.0, -38.0),
+                "text": String("START"),
+            },
+        ),
+    ],
+)

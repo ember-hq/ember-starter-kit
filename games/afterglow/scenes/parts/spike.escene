@@ -1,0 +1,33 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_spike",
+    nodes: [
+        (
+            name: "Spike",
+            class: "Area2D",
+            script: "scripts/hazard.luau",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(10.0, 5.0),
+            },
+        ),
+        (
+            name: "Look",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "position": Vec2(0.0, -1.0),
+                "texture": String("art/spikes.png"),
+            },
+        ),
+    ],
+)

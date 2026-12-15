@@ -4,9 +4,11 @@
 //! locked, `add_instance` places one with undo / redo, and a cycle of
 //! instances is refused.
 
+mod nodes;
+
 use ember_assets::AssetServer;
 use ember_core::{ClassDB, Variant};
-use ember_editor::{Command, Document, EditorError, nodes};
+use ember_editor::{Command, Document, EditorError};
 use ember_scene::{ClassDbNodes, SceneError, TileMap};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
@@ -289,4 +291,66 @@ fn the_piece_saves_unchanged() {
     assert!(!doc.is_locked(doc.find("Lid").unwrap()), "its own nodes");
     doc.save().unwrap();
     assert_eq!(saved(&path), CRATE);
+}
+
+/// M4: a script's values on an instance root are the document's, not
+/// only the file's. An edit, a placed instance and a copy all save what
+/// the inspector shows.
+#[test]
+fn an_instance_saves_and_copies_its_script_values() {
+    let dir = scratch();
+    std::fs::write(
+        dir.join("pieces/door.escene"),
+        r#"(format: 1, uid: "uid://door", nodes: [
+            (name: "Door", class: "Node2D", script: "door.luau",
+             properties: {"course": Int(1), "speed": Int(3)}),
+        ])"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("levels/hall.escene"),
+        r#"(format: 1, uid: "uid://hall", nodes: [
+            (name: "Hall", class: "Node2D"),
+            (name: "Door10", parent: ".", instance: "pieces/door.escene",
+             groups: ["doors"], properties: {"course": Int(10)}),
+        ])"#,
+    )
+    .unwrap();
+    let value = |d: &Document, name: &str, key: &str| {
+        let id = d.find(name).unwrap();
+        d.script_of(id).unwrap().overrides.get(key).cloned()
+    };
+    let int = |n: i64| Some(Variant::Int(n));
+
+    let mut d = open_in(&dir, "levels/hall.escene").unwrap();
+    let ten = d.find("Door10").unwrap();
+    let copy = d.duplicate(&[ten]).unwrap()[0];
+    assert_eq!(d.tree().get(copy).unwrap().name(), "Door11", "counts on");
+    assert_eq!(value(&d, "Door11", "course"), int(10), "copied");
+    assert_eq!(d.tree().groups_of(copy), ["doors"]);
+
+    d.set_script_export(copy, "course", Some(Variant::Int(11)))
+        .unwrap();
+    d.set_script_export(ten, "course", Some(Variant::Int(5)))
+        .unwrap();
+    let root = d.root();
+    let placed = d.add_instance(root, "pieces/door.escene", None).unwrap();
+    d.set_script_export(placed, "speed", Some(Variant::Int(9)))
+        .unwrap();
+    d.save().unwrap();
+
+    let mut d = open_in(&dir, "levels/hall.escene").unwrap();
+    assert_eq!(value(&d, "Door11", "course"), int(11), "the copy's own");
+    assert_eq!(value(&d, "Door10", "course"), int(5), "the edit");
+    assert_eq!(value(&d, "Door", "speed"), int(9), "the placed one");
+    let text = saved(&dir.join("levels/hall.escene"));
+    assert_eq!(text.matches("\"speed\"").count(), 1, "only its own: {text}");
+
+    // Taken out: the nested scene's value, now and after a save.
+    let ten = d.find("Door10").unwrap();
+    d.set_script_export(ten, "course", None).unwrap();
+    assert_eq!(value(&d, "Door10", "course"), int(1));
+    d.save().unwrap();
+    let d = open_in(&dir, "levels/hall.escene").unwrap();
+    assert_eq!(value(&d, "Door10", "course"), int(1));
 }

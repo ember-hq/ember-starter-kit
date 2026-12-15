@@ -1,0 +1,18 @@
+(
+    format: 1,
+    uid: "uid://afterglow_ghost",
+    nodes: [
+        (
+            name: "Ghost",
+            class: "AnimatedSprite",
+            script: "scripts/ghost.luau",
+            properties: {
+                "clip": String("dash"),
+                "frames": String("sprites/spark.esprites"),
+                "playing": Bool(false),
+                "tint": Color(1.0, 0.6, 0.3, 0.0),
+                "visible": Bool(false),
+            },
+        ),
+    ],
+)

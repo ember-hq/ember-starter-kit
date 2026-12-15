@@ -1,0 +1,14 @@
+// The player's demo: built-in nodes and two small scripts.
+(
+    format: 1,
+    name: "Ember Player Demo",
+    slug: "ember-player-demo",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

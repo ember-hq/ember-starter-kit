@@ -92,7 +92,36 @@ impl Default for Label {
     }
 }
 
-crate::widgets::ui_object!(Label, "Label");
+crate::widgets::ui_object!(Label, "Label", ["text", "size", "color", "align"]);
+
+impl Label {
+    fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+        use crate::props::*;
+        Some(match key {
+            "text" => ember_core::Variant::String(self.text.clone()),
+            "size" => opt_float(self.size),
+            "color" => opt_color(self.color),
+            "align" => named(self.align, ALIGNMENTS),
+            _ => return None,
+        })
+    }
+    fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+        use crate::props::*;
+        match key {
+            "text" => put_string(&mut self.text, v),
+            "size" => put_opt_float(&mut self.size, v),
+            "color" => put_opt_color(&mut self.color, v),
+            "align" => put_named(&mut self.align, v, ALIGNMENTS),
+            _ => false,
+        }
+    }
+    fn own_hint(&self, key: &str) -> ember_scene::PropertyHint {
+        match key {
+            "align" => ember_scene::PropertyHint::Enum(crate::props::ALIGN_NAMES),
+            _ => ember_scene::PropertyHint::None,
+        }
+    }
+}
 
 impl Control for Label {
     fn base(&self) -> &ControlBase {

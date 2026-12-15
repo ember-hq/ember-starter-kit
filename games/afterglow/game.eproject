@@ -1,0 +1,14 @@
+// Afterglow: an incremental platformer, made with no Rust. Played by ember-player: `make player PROJECT=games/afterglow`.
+(
+    format: 1,
+    name: "Afterglow",
+    slug: "afterglow",
+    version: "0.3.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/title.escene",
+    actions: Some("actions.ron"),
+)

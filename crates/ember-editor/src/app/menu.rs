@@ -9,6 +9,8 @@
 //! (`ControlBase::blocks_pointer`), so that click doesn't also reach a
 //! panel or the preview.
 
+use super::gizmo::Mode;
+use super::start::StartMode;
 use super::style::{self, MENU_BG, POPUP_BG, ROW_H, SEPARATOR};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, MENU_H, Tool, add, is_shown, node_mut,
@@ -37,9 +39,33 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
         (
             "File",
             vec![
+                Item(
+                    "New Game…",
+                    style::shift_command_key("N"),
+                    C::Leave(StartMode::NewGame),
+                ),
+                Item(
+                    "Open Game…",
+                    style::shift_command_key("O"),
+                    C::Leave(StartMode::OpenGame),
+                ),
+                Separator,
                 Item("Open Scene…", style::command_key("O"), C::ShowScenes),
                 Item("Save", style::command_key("S"), C::Save),
                 Separator,
+                Item("Project Settings…", key(""), C::OpenSettings),
+                Item(
+                    "Export for Desktop",
+                    key(""),
+                    C::Export(crate::export::Target::Desktop),
+                ),
+                Item(
+                    "Export for Web",
+                    key(""),
+                    C::Export(crate::export::Target::Web),
+                ),
+                Separator,
+                Item("Close Game", key(""), C::Leave(StartMode::Home)),
                 Item("Quit", key("Esc"), C::Quit),
             ],
         ),
@@ -48,6 +74,10 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
             vec![
                 Item("Undo", style::command_key("Z"), C::Undo),
                 Item("Redo", style::shift_command_key("Z"), C::Redo),
+                Separator,
+                Item("Copy", style::command_key("C"), C::Copy),
+                Item("Paste", style::command_key("V"), C::Paste),
+                Item("Duplicate", style::command_key("D"), C::Duplicate),
                 Separator,
                 Item("Rename…", key("F2"), C::FocusRename),
                 Item("Delete", key("Del"), C::Delete),
@@ -68,10 +98,24 @@ fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 ),
             ],
         ),
-        ("Run", vec![Item("Play", key("F5"), C::TogglePlay)]),
+        (
+            "Run",
+            vec![
+                Item("Play", key("F5"), C::TogglePlay),
+                Item("Play This Scene", key("F6"), C::PlayCurrent),
+                Separator,
+                Item("Output", key(""), C::ToggleOutput),
+            ],
+        ),
         (
             "Tools",
             vec![
+                Item("Move", key("W"), C::Mode(Mode::Move)),
+                Item("Rotate", key("E"), C::Mode(Mode::Rotate)),
+                Item("Scale", key("R"), C::Mode(Mode::Scale)),
+                Item("Show Grid", key("G"), C::ToggleGrid),
+                Item("Frame Whole Scene", key("F"), C::ToggleFrame),
+                Separator,
                 Item("Select", key("Esc"), C::Tool(Tool::Select)),
                 Item("Paint", key("B"), C::Tool(Tool::Paint)),
                 Item("Erase", key("E"), C::Tool(Tool::Erase)),
@@ -100,6 +144,9 @@ pub struct MenuState {
     pub playing: bool,
     /// A `TileMap` is selected: the brush tools apply.
     pub map_selected: bool,
+    /// What dragging the selection does, and the grid shown (E3).
+    pub mode: Mode,
+    pub grid: bool,
     pub tool: Tool,
 }
 
@@ -299,7 +346,9 @@ impl MenuBar {
                 C::Quit => true,
                 C::Undo => editing && state.can_undo,
                 C::Redo => editing && state.can_redo,
-                C::Delete | C::FocusRename | C::Shift(_) => editing && state.has_selection,
+                C::Delete | C::FocusRename | C::Shift(_) | C::Copy | C::Duplicate => {
+                    editing && state.has_selection
+                }
                 C::Tool(_) => editing && state.map_selected,
                 _ => editing,
             };
@@ -309,6 +358,12 @@ impl MenuBar {
                 }
                 if let C::Tool(t) = command {
                     button.set_selected(state.map_selected && *t == state.tool);
+                }
+                if let C::Mode(m) = command {
+                    button.set_selected(*m == state.mode);
+                }
+                if *command == C::ToggleGrid {
+                    button.set_selected(state.grid);
                 }
             }
             if *command == C::TogglePlay {

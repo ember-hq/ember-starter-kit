@@ -6,14 +6,18 @@
 //! ├─────────────────────── toolbar ───────────────────────────────┤
 //! │ outline dock │ viewport tabs (Scene / Game)     │ inspector    │
 //! │ (Scene / Add │ preview (the rest)               │ dock         │
-//! │  tabs)       │                                  │              │
+//! │  tabs)       ├──────────────────────────────────┤              │
+//! │              │ tile palette (while it shows)    │              │
 //! ├─────────────────────── status bar ────────────────────────────┤
 //! ```
+//!
+//! While the tile palette shows (a `TileMap` is selected), the preview
+//! ends where the palette starts, so the palette never covers the scene.
 //!
 //! The docks keep their widths while the preview has at least
 //! [`MIN_PREVIEW_W`]; in a narrower window both shrink by the same ratio.
 
-use super::{INSPECTOR_W, OUTLINE_W, WINDOW_H, WINDOW_W};
+use super::{INSPECTOR_W, OUTLINE_W, PALETTE_H, WINDOW_H, WINDOW_W};
 use ember_core::math::Rect;
 use glam::Vec2;
 
@@ -34,6 +38,11 @@ pub const TAB_H: f32 = 30.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EditorLayout {
     pub window: Vec2,
+    /// The tile palette shows under the preview.
+    pub palette: bool,
+    /// The scene rect the edit view frames (Tools › Frame Whole Scene):
+    /// `None` shows the game's screen, as the game starts.
+    pub view: Option<Rect>,
 }
 
 impl Default for EditorLayout {
@@ -47,7 +56,22 @@ impl EditorLayout {
     pub fn new(window: Vec2) -> Self {
         Self {
             window: window.max(Vec2::ZERO),
+            palette: false,
+            view: None,
         }
+    }
+
+    /// The same layout framing `view` in the edit view (`None`: the
+    /// game's screen).
+    pub fn with_view(mut self, view: Option<Rect>) -> Self {
+        self.view = view.filter(|r| r.w > 0.0 && r.h > 0.0);
+        self
+    }
+
+    /// The same layout with the tile palette shown or hidden.
+    pub fn with_palette(mut self, shown: bool) -> Self {
+        self.palette = shown;
+        self
     }
 
     /// How much the docks shrink: 1 when they fit.
@@ -106,11 +130,25 @@ impl EditorLayout {
         Rect::new(v.x, v.y, v.w, TAB_H.min(v.h))
     }
 
-    /// Where the scene is drawn: the centre column under its tabs.
+    /// Where the scene is drawn: the centre column under its tabs, and
+    /// above the tile palette while it shows.
     pub fn preview(&self) -> Rect {
         let v = self.viewport();
         let tabs = TAB_H.min(v.h);
-        Rect::new(v.x, v.y + tabs, v.w, v.h - tabs)
+        let palette = if self.palette {
+            self.palette_strip().h
+        } else {
+            0.0
+        };
+        Rect::new(v.x, v.y + tabs, v.w, (v.h - tabs - palette).max(0.0))
+    }
+
+    /// The tile palette's slot: the bottom of the centre column, under
+    /// the tabs at most (whether or not the palette shows).
+    pub fn palette_strip(&self) -> Rect {
+        let v = self.viewport();
+        let h = PALETTE_H.min((v.h - TAB_H).max(0.0));
+        Rect::new(v.x, v.y + v.h - h, v.w, h)
     }
 
     /// Top-left of a dialog `width` wide: centred, a third of the way
@@ -166,9 +204,28 @@ mod tests {
     }
 
     #[test]
+    fn the_palette_takes_its_height_from_the_preview() {
+        let l = EditorLayout::default();
+        let shown = l.with_palette(true);
+        let (full, short, strip) = (l.preview(), shown.preview(), shown.palette_strip());
+        assert_eq!(strip, l.palette_strip(), "the slot does not move");
+        assert_eq!(strip.h, PALETTE_H);
+        assert_eq!(short.h, full.h - PALETTE_H);
+        assert_eq!((short.x, short.y, short.w), (full.x, full.y, full.w));
+        assert_eq!(short.y + short.h, strip.y, "they touch, no overlap");
+        assert_eq!(strip.y + strip.h, l.viewport().y + l.viewport().h);
+    }
+
+    #[test]
     fn a_tiny_window_gives_empty_rects_not_negative_ones() {
-        let l = EditorLayout::new(Vec2::new(100.0, 20.0));
-        for r in [l.outline(), l.preview(), l.inspector(), l.viewport_tabs()] {
+        let l = EditorLayout::new(Vec2::new(100.0, 20.0)).with_palette(true);
+        for r in [
+            l.outline(),
+            l.preview(),
+            l.inspector(),
+            l.viewport_tabs(),
+            l.palette_strip(),
+        ] {
             assert!(r.w >= 0.0 && r.h >= 0.0, "{r:?}");
         }
         assert_eq!(l.dialog_at(420.0).x, 0.0);

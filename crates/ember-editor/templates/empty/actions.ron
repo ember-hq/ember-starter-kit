@@ -1,0 +1,7 @@
+// The game's input actions (ADR-052).
+(
+    actions: [
+        (name: "ui_accept", keys: [Enter, Space]),
+        (name: "ui_cancel", keys: [Escape]),
+    ],
+)

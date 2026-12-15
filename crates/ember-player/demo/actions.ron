@@ -1,0 +1,8 @@
+// The demo's input actions (ADR-052): walk and jump.
+(
+    actions: [
+        (name: "left", keys: [Left, A]),
+        (name: "right", keys: [Right, D]),
+        (name: "jump", keys: [Space, Up, W]),
+    ],
+)

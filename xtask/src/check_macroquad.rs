@@ -1,6 +1,6 @@
 //! Backend isolation: only `ember-render-macroquad` and
 //! `ember-audio-macroquad` may import `macroquad` or `miniquad`.
-//! Transitional usage (ember-stdlib modules, games pre-migration) is
+//! Transitional usage (games pre-migration) is
 //! listed in `xtask/macroquad-allowlist.txt` and must only shrink.
 
 use std::fs;

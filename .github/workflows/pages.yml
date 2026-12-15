@@ -1,5 +1,5 @@
-# Publishes Moon Gate's web build to GitHub Pages: on each published
-# release, or by hand (Actions → Pages → Run workflow).
+# Publishes the games' web builds to GitHub Pages (Moon Gate at the root,
+# Afterglow under afterglow/): on each published release, or by hand (Actions → Pages → Run workflow).
 name: Pages
 
 on:
@@ -27,7 +27,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: binaryen (wasm-opt)
         run: sudo apt-get update && sudo apt-get install -y binaryen
+      - name: WASI SDK (Luau's C++)
+        run: scripts/setup-wasi.sh
       - run: games/moon-gate/tools/build-web.sh
+      - run: scripts/build-player-web.sh games/afterglow --out games/moon-gate/dist/web/afterglow
       - uses: actions/upload-pages-artifact@v3
         with:
           path: games/moon-gate/dist/web

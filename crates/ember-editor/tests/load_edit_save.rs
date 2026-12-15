@@ -1,13 +1,15 @@
 //! The editor model end to end: open
 //! `player.escene`, inspect `Sprite`, edit `size`, see it drawn, save.
 
+mod nodes;
+
 use ember_core::Variant;
 use ember_core::math::Rect;
-use ember_editor::nodes::{self, Player, Sprite};
 use ember_editor::{Document, EditorError};
 use ember_scene::{DrawContext, NodeId};
 use ember_servers::{MockRenderer, RecordedCall, RenderingServer};
 use glam::Vec2;
+use nodes::{Block, Player};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -69,9 +71,9 @@ fn opens_the_fixture_and_lists_the_tree() {
         names,
         [
             ("Player", "Player", 0),
-            ("Sprite", "Sprite", 1),
-            ("Gun", "Sprite", 2),
-            ("Hitbox", "Sprite", 1),
+            ("Sprite", "Block", 1),
+            ("Gun", "Block", 2),
+            ("Hitbox", "Block", 1),
         ]
     );
     assert!(!doc.is_dirty());
@@ -110,7 +112,7 @@ fn editing_size_updates_the_preview() {
 
     doc.set_property_text(id, "size", "64, 64").unwrap();
     assert!(doc.is_dirty());
-    assert_eq!(get::<Sprite>(&doc, id).size, Vec2::new(64.0, 64.0));
+    assert_eq!(get::<Block>(&doc, id).size, Vec2::new(64.0, 64.0));
     let after = drawn_rects(&doc);
     assert_eq!((count(&after, small), count(&after, big)), (1, 1));
 }
@@ -127,9 +129,9 @@ fn saving_round_trips_the_change() {
     assert!(text.contains("Vec2(64.0, 64.0)"), "{text}");
 
     let back = Document::open(&path, nodes::classes()).unwrap();
-    let s = get::<Sprite>(&back, back.find("Sprite").unwrap());
+    let s = get::<Block>(&back, back.find("Sprite").unwrap());
     assert_eq!((s.size, s.z), (Vec2::new(64.0, 64.0), 1.0));
-    let hitbox = get::<Sprite>(&back, back.find("Hitbox").unwrap());
+    let hitbox = get::<Block>(&back, back.find("Hitbox").unwrap());
     assert!(!hitbox.visible, "hidden nodes stay hidden");
     let p = get::<Player>(&back, back.root());
     assert_eq!((p.speed, p.max_hp), (5.0, 100.0));
@@ -161,7 +163,7 @@ fn bad_edits_are_refused_and_leave_the_document_clean() {
         Err(EditorError::Rejected("size".into()))
     );
     assert!(!doc.is_dirty());
-    assert_eq!(get::<Sprite>(&doc, id).size, Vec2::new(32.0, 32.0));
+    assert_eq!(get::<Block>(&doc, id).size, Vec2::new(32.0, 32.0));
 }
 
 #[test]

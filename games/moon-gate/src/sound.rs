@@ -12,9 +12,7 @@
 //! | `Gate` | a temple gong |
 //! | `Win` | a four-note bell arpeggio |
 //!
-//! A clip that fails to load stays silent; the game plays on. Scaling Law
-//! builds its sounds the same way (`games/scaling-law/src/audio.rs`); a
-//! third game doing so would move the WAV writer to `ember-stdlib`.
+//! A clip that fails to load stays silent; the game plays on.
 
 use crate::anim::Cue;
 use ember::servers::{AudioClipId, AudioServer};

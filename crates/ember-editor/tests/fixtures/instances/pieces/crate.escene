@@ -4,7 +4,7 @@
     nodes: [
         (
             name: "Crate",
-            class: "Sprite",
+            class: "Block",
             properties: {
                 "color": Color(0.6, 0.4, 0.2, 1.0),
                 "size": Vec2(16.0, 16.0),
@@ -15,7 +15,7 @@
         ),
         (
             name: "Lid",
-            class: "Sprite",
+            class: "Block",
             parent: ".",
             properties: {
                 "size": Vec2(16.0, 4.0),

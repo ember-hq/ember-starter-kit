@@ -1,25 +1,24 @@
-//! The physics trait and its v0.1 backend, [`LinearPhysics`] (ADR-028).
+//! Collision for the whole engine (ADR-066): one [`Shape`], one narrow
+//! phase ([`contact`], [`overlaps`]), and the [`PhysicsServer`] trait with
+//! its v0.1 backend, [`LinearPhysics`] (ADR-028), which answers with the
+//! same tests.
 //!
 //! ## Handles, not NodeIds
 //!
 //! `register` returns an opaque `u64`, not a `NodeId`. `NodeId` lives in
 //! `ember_scene` (L3); importing it here would violate the layer rule
-//! (I1). The scene layer will map `NodeId ↔ u64` in v0.2 when there is
-//! an actual implementation. This is formalized as ADR-017.
+//! (I1). The scene layer maps `NodeId ↔ u64` (ADR-017).
 
 mod linear;
+pub mod shape;
 
 pub use linear::LinearPhysics;
+pub use shape::{
+    Collider, Contact, Shape, collide_contact, collides, contact, overlaps, segment_hit,
+    swept_circle_vs_aabb, swept_circle_vs_obb,
+};
 
-use ember_core::math::{Aabb, Circle};
 use glam::Vec2;
-
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy)]
-pub enum Shape {
-    Aabb(Aabb),
-    Circle(Circle),
-}
 
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
@@ -50,12 +49,26 @@ pub struct RayHit {
     pub distance: f32,
 }
 
+/// Shapes registered at a centre, queried with the narrow phase in
+/// [`shape`].
 pub trait PhysicsServer {
-    fn register(&mut self, shape: Shape, mask: CollisionMask) -> u64;
+    /// Add `shape` centred on `center`; the handle names it from now on.
+    fn register(&mut self, shape: Shape, center: Vec2, mask: CollisionMask) -> u64;
     fn unregister(&mut self, handle: u64);
     /// Moves or reshapes a registered shape. Unknown handles are ignored.
-    fn update(&mut self, handle: u64, shape: Shape);
-    fn query_overlaps(&self, shape: &Shape, mask: CollisionMask) -> Vec<u64>;
+    fn update(&mut self, handle: u64, shape: Shape, center: Vec2);
+    /// The handles whose shapes overlap `shape` at `center` ([`overlaps`]).
+    fn query_overlaps(&self, shape: &Shape, center: Vec2, mask: CollisionMask) -> Vec<u64>;
+    /// Like [`query_overlaps`](Self::query_overlaps), with each hit's
+    /// [`Contact`]: the normal points from the registered shape to
+    /// `shape`, and the depth is how far `shape` must move along it to
+    /// stop overlapping (ADR-070: `move_and_slide` pushes out with it).
+    fn query_contacts(
+        &self,
+        shape: &Shape,
+        center: Vec2,
+        mask: CollisionMask,
+    ) -> Vec<(u64, Contact)>;
     fn raycast(&self, from: Vec2, to: Vec2, mask: CollisionMask) -> Option<RayHit>;
     fn rebuild(&mut self);
 }

@@ -2,10 +2,12 @@
 //! scrim that keeps a click outside from reaching the panels, Escape,
 //! and the F2 / A shortcuts.
 
+mod nodes;
+
 use ember_core::MainLoop;
 use ember_core::math::Rect;
+use ember_editor::Document;
 use ember_editor::app::{EditorApp, Inspector, MenuBar, Outline, Toolbar, build_tree, panel};
-use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -181,7 +183,8 @@ fn items_follow_the_document_state() {
 #[test]
 fn a_click_outside_closes_the_menu_without_reaching_the_panels() {
     let mut e = editor_at(&scratch());
-    open_menu(&mut e, "File");
+    // Run's dropdown is short: the row is under the scrim, not an item.
+    open_menu(&mut e, "Run");
     // The Hitbox row is under the scrim: the click only closes the menu.
     let rows = app(&e).doc.outline();
     let i = rows.iter().position(|r| r.name == "Hitbox").unwrap();

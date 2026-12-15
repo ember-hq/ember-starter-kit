@@ -1,0 +1,157 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_door",
+    nodes: [
+        (
+            name: "Door",
+            class: "Area2D",
+            script: "scripts/door.luau",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+                "course": Int(1),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(18.0, 28.0),
+            },
+        ),
+        (
+            name: "Glow",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(1.0, 0.55, 0.2, 0.12),
+                "position": Vec2(0.0, 4.0),
+                "radius": Float(22.0),
+                "shape": String("Circle"),
+                "z": Float(-1.0),
+            },
+        ),
+        (
+            name: "Look",
+            class: "AnimatedSprite",
+            parent: ".",
+            properties: {
+                "clip": String("shut"),
+                "frames": String("sprites/door.esprites"),
+                "playing": Bool(true),
+                "position": Vec2(-16.0, -29.0),
+            },
+        ),
+        (
+            name: "Emblem",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "position": Vec2(-4.0, -26.0),
+                "region_position": Vec2(0.0, 0.0),
+                "region_size": Vec2(8.0, 8.0),
+                "texture": String("art/emblems.png"),
+            },
+        ),
+        (
+            name: "Name",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(1.0, 0.78, 0.35, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(0.0, -48.0),
+                "text": String(""),
+            },
+        ),
+        (
+            name: "Tag",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(0.75, 0.68, 0.62, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(0.0, -39.0),
+                "text": String(""),
+            },
+        ),
+        (
+            name: "Card",
+            class: "Node2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(0.0, -70.0),
+                "visible": Bool(false),
+                "z": Float(3.0),
+            },
+        ),
+        (
+            name: "Edge",
+            class: "Shape2D",
+            parent: "Card",
+            properties: {
+                "color": Color(0.29, 0.19, 0.4, 1.0),
+                "size": Vec2(134.0, 34.0),
+            },
+        ),
+        (
+            name: "Line",
+            class: "Shape2D",
+            parent: "Card",
+            properties: {
+                "color": Color(0.55, 0.46, 0.26, 1.0),
+                "size": Vec2(132.0, 32.0),
+            },
+        ),
+        (
+            name: "Back",
+            class: "Shape2D",
+            parent: "Card",
+            properties: {
+                "color": Color(0.07, 0.05, 0.12, 1.0),
+                "size": Vec2(130.0, 30.0),
+            },
+        ),
+        (
+            name: "Info",
+            class: "Label2D",
+            parent: "Card",
+            properties: {
+                "align": String("Center"),
+                "color": Color(1.0, 0.95, 0.86, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(0.0, -13.0),
+                "text": String(""),
+            },
+        ),
+        (
+            name: "Pay",
+            class: "Label2D",
+            parent: "Card",
+            properties: {
+                "align": String("Center"),
+                "color": Color(0.75, 0.68, 0.62, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(0.0, -3.0),
+                "text": String(""),
+            },
+        ),
+        (
+            name: "Keys",
+            class: "Label2D",
+            parent: "Card",
+            properties: {
+                "align": String("Center"),
+                "color": Color(1.0, 0.84, 0.48, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(0.0, 7.0),
+                "text": String(""),
+            },
+        ),
+    ],
+)

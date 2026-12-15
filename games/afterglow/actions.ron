@@ -1,0 +1,31 @@
+// Afterglow's input actions (ADR-052).
+(
+    actions: [
+        (name: "left", keys: [Left, A], gamepad: [DPadLeft]),
+        (name: "right", keys: [Right, D], gamepad: [DPadRight]),
+        (name: "jump", keys: [Space, Z, K], gamepad: [South]),
+        (name: "dash", keys: [X, LeftShift, L], gamepad: [RightBumper, East]),
+        (name: "blink", keys: [C, RightShift, J], gamepad: [North, LeftBumper]),
+        (name: "use", keys: [Up, W, E, Enter], gamepad: [DPadUp, West]),
+        // No button: Select opens the upgrade tree. The menu goes home too.
+        (name: "restart", keys: [R]),
+        // The Bench (B from the hearth; Escape goes back).
+        (name: "bench", keys: [B]),
+        (name: "back", keys: [Escape, Backspace], gamepad: [East]),
+        (name: "more", keys: [Up, W], gamepad: [DPadUp]),
+        (name: "less", keys: [Down, S], gamepad: [DPadDown]),
+        (name: "trails", keys: [T], gamepad: [North]),
+        (name: "mode", keys: [M], gamepad: [West]),
+        (name: "ramp", keys: [G], gamepad: [Start]),
+        // Panels: the upgrade tree, the menu, help, and their keys.
+        (name: "upgrades", keys: [Tab, I], gamepad: [Select]),
+        (name: "pause", keys: [Escape, P], gamepad: [Start]),
+        (name: "help", keys: [H]),
+        (name: "ok", keys: [Enter, Space, Z, K], gamepad: [South]),
+        (name: "tab_prev", keys: [Q], gamepad: [LeftBumper]),
+        (name: "tab_next", keys: [E], gamepad: [RightBumper]),
+        // Dev tools (scripts/dev.luau): F1 opens the panel. No gamepad
+        // button, so a player cannot open it by accident.
+        (name: "dev", keys: [F1]),
+    ],
+)

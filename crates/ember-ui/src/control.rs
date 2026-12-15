@@ -177,6 +177,11 @@ pub trait Control: Node {
     /// Draw the control. Children are drawn afterwards by the tree.
     fn draw_control(&self, ui: &mut UiDrawContext<'_, '_>);
 
+    /// The node entered the tree ([`Node::ready`](ember_scene::Node::ready),
+    /// forwarded by [`control_node!`](crate::control_node)): load what
+    /// the control's properties name (an `Image`'s texture, U4).
+    fn control_ready(&mut self, _ctx: &mut ember_scene::NodeContext) {}
+
     /// Draw on top of the children (after the whole subtree drew).
     /// Runs outside [`clip_children`](Self::clip_children), so a
     /// scrollbar drawn here is not clipped (ADR-035).
@@ -266,6 +271,11 @@ pub trait Control: Node {
     /// `true` for text entry: Space types a space instead of activating
     /// the control (Enter still activates).
     fn captures_text(&self) -> bool {
+        false
+    }
+    /// `true` for a code editor: Tab and the arrows reach the control
+    /// instead of moving focus (Escape still leaves it).
+    fn captures_keys(&self) -> bool {
         false
     }
     /// Enter / Space / gamepad South while focused.

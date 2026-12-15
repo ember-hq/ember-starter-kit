@@ -11,6 +11,8 @@
 //! | `String` | anything |
 //! | `Vec2` | `64, 64` |
 //! | `Color` | `r, g, b, a` in 0–1 (`a` optional) |
+//! | point list (`Array` of `Vec2`) | `x, y; x, y; …` (empty: none) |
+//! | `Nil` (unset) | a number, `x, y` or `r, g, b[, a]`; empty stays unset |
 
 use ember_core::{Color, Variant};
 use glam::Vec2;
@@ -29,8 +31,16 @@ pub fn format(v: &Variant) -> String {
             .map(|x| num(x.to_string()))
             .collect::<Vec<_>>()
             .join(", "),
+        Variant::Array(items) if is_points(items) => {
+            items.iter().map(format).collect::<Vec<_>>().join("; ")
+        }
         other => format!("{other:?}"),
     }
+}
+
+/// An array the inspector edits as a point list: empty, or all `Vec2`.
+fn is_points(items: &[Variant]) -> bool {
+    items.iter().all(|v| matches!(v, Variant::Vec2(_)))
 }
 
 /// A float's shortest round-trip text, with `.0` added to whole numbers
@@ -75,6 +85,27 @@ pub fn parse_like(current: &Variant, text: &str) -> Result<Variant, &'static str
             Some([r, g, b]) => Ok(Variant::Color(Color::new(*r, *g, *b, 1.0))),
             Some([r, g, b, a]) => Ok(Variant::Color(Color::new(*r, *g, *b, *a))),
             _ => Err("r, g, b[, a]"),
+        },
+        Variant::Array(items) if is_points(items) => t
+            .split(';')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| match floats(p).as_deref() {
+                Some([x, y]) => Some(Variant::Vec2(Vec2::new(*x, *y))),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(Variant::Array)
+            .ok_or("x, y; x, y; …"),
+        // An unset value (a `Tween`'s `from`) takes the kind the text
+        // reads as.
+        Variant::Nil if t.is_empty() => Ok(Variant::Nil),
+        Variant::Nil => match floats(t).as_deref() {
+            Some([f]) => Ok(Variant::Float(f64::from(*f))),
+            Some([x, y]) => Ok(Variant::Vec2(Vec2::new(*x, *y))),
+            Some([r, g, b]) => Ok(Variant::Color(Color::new(*r, *g, *b, 1.0))),
+            Some([r, g, b, a]) => Ok(Variant::Color(Color::new(*r, *g, *b, *a))),
+            _ => Err("a number, x, y, or r, g, b[, a]"),
         },
         _ => Err("a value this editor cannot edit yet"),
     }
@@ -199,7 +230,49 @@ mod tests {
         );
         assert_eq!(
             parse_like(&Variant::Nil, "x"),
+            Err("a number, x, y, or r, g, b[, a]")
+        );
+        assert_eq!(
+            parse_like(&Variant::Array(vec![]), "1, 2; 3"),
+            Err("x, y; x, y; …")
+        );
+        assert_eq!(
+            parse_like(&Variant::Array(vec![Variant::Int(1)]), "1"),
             Err("a value this editor cannot edit yet")
+        );
+    }
+
+    #[test]
+    fn point_lists_read_and_parse_as_x_y_pairs() {
+        let square = Variant::Array(vec![
+            Variant::Vec2(Vec2::new(0.0, 0.0)),
+            Variant::Vec2(Vec2::new(64.0, 0.0)),
+            Variant::Vec2(Vec2::new(64.0, 64.5)),
+        ]);
+        assert_eq!(format(&square), "0.0, 0.0; 64.0, 0.0; 64.0, 64.5");
+        assert_eq!(parse_like(&square, &format(&square)), Ok(square.clone()));
+        assert_eq!(
+            parse_like(&Variant::Array(vec![]), " 1,2 ;3, 4; "),
+            Ok(Variant::Array(vec![
+                Variant::Vec2(Vec2::new(1.0, 2.0)),
+                Variant::Vec2(Vec2::new(3.0, 4.0)),
+            ]))
+        );
+        assert_eq!(parse_like(&square, ""), Ok(Variant::Array(vec![])));
+        assert_eq!(format(&Variant::Array(vec![])), "");
+    }
+
+    #[test]
+    fn an_unset_value_takes_the_kind_its_text_reads_as() {
+        assert_eq!(parse_like(&Variant::Nil, ""), Ok(Variant::Nil));
+        assert_eq!(parse_like(&Variant::Nil, "2"), Ok(Variant::Float(2.0)));
+        assert_eq!(
+            parse_like(&Variant::Nil, "3, 4"),
+            Ok(Variant::Vec2(Vec2::new(3.0, 4.0)))
+        );
+        assert_eq!(
+            parse_like(&Variant::Nil, "1, 0, 0"),
+            Ok(Variant::Color(Color::new(1.0, 0.0, 0.0, 1.0)))
         );
     }
 }

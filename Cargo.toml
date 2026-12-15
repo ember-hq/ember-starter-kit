@@ -12,14 +12,18 @@ members = [
     "crates/ember-assets",
     "crates/ember-editor",
     "crates/ember",
-    "crates/ember-stdlib",
-    "games/*",
+    "crates/ember-player",
+    "crates/ember-script",
     "xtask",
+    "games/*",
+    "tests/*",
 ]
+# Project folders, not crates: ember-player plays them.
+exclude = ["games/afterglow"]
 
 [workspace.package]
 edition = "2024"
-version = "0.2.1"
+version = "0.3.0"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ember-hq/ember-starter-kit"
 publish = false
@@ -34,9 +38,9 @@ ember-input            = { path = "crates/ember-input" }
 ember-scene            = { path = "crates/ember-scene" }
 ember-ui               = { path = "crates/ember-ui" }
 ember-assets           = { path = "crates/ember-assets" }
+ember-script           = { path = "crates/ember-script" }
 ember-editor           = { path = "crates/ember-editor" }
 ember                  = { path = "crates/ember" }
-ember-stdlib           = { path = "crates/ember-stdlib" }
 
 # New for ember-macros (its Cargo.toml uses *.workspace = true):
 syn         = { version = "2", features = ["full"] }
@@ -47,6 +51,12 @@ glam   = "0.27"
 serde  = { version = "1", features = ["derive"] }
 ron    = "0.8"
 png    = "0.17"
+# Already in the tree (macroquad); tests read the editor's font with it.
+ttf-parser = "0.25"
+# The editor turns WAV into OGG (F3): hound reads it, libvorbis
+# (aoTuV, through vorbis_rs) writes it.
+hound     = "3.5"
+vorbis_rs = "0.5"
 
 macroquad = { version = "0.4", features = ["audio"] }
 dotenvy   = "0.15"

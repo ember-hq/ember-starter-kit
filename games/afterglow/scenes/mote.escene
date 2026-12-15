@@ -1,0 +1,55 @@
+(
+    format: 1,
+    uid: "uid://afterglow_mote",
+    nodes: [
+        (
+            name: "Mote",
+            class: "Area2D",
+            script: "scripts/mote.luau",
+            groups: ["motes"],
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(6),
+            },
+        ),
+        (
+            name: "Shape",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "radius": Float(5.0),
+                "shape": String("Circle"),
+            },
+        ),
+        (
+            name: "Look",
+            class: "AnimatedSprite",
+            parent: ".",
+            properties: {
+                "clip": String("pulse"),
+                "position": Vec2(-4.0, -4.0),
+                "frames": String("sprites/mote.esprites"),
+                "playing": Bool(true),
+            },
+        ),
+        (
+            name: "Burst",
+            class: "Particles2D",
+            parent: ".",
+            properties: {
+                "amount": Int(8),
+                "color_end": Color(1.0, 0.3, 0.1, 0.0),
+                "color_start": Color(1.0, 0.9, 0.5, 1.0),
+                "emitting": Bool(false),
+                "gravity": Vec2(0.0, 30.0),
+                "lifetime": Float(0.45),
+                "one_shot": Bool(true),
+                "seed": Int(3),
+                "size": Float(1.0),
+                "speed_max": Float(40.0),
+                "speed_min": Float(15.0),
+                "spread": Float(180.0),
+            },
+        ),
+    ],
+)

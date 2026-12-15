@@ -4,7 +4,9 @@
 
 use ember::prelude::*;
 use ember_editor::{Document, EditorConfig};
-use moon_gate::scene::{self, Courtyard, LEVEL_FILES, Lantern, PIECE_FILES, read_level};
+use moon_gate::scene::{
+    self, Courtyard, LEVEL_FILES, Lantern, MAIN_SCENE, PIECE_FILES, read_level,
+};
 use std::path::PathBuf;
 
 /// A scratch copy of a level, one per test, laid out as `scenes/` is:
@@ -65,6 +67,18 @@ fn every_piece_template_opens_and_saves_unchanged() {
         doc.save().unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{class}");
     }
+}
+
+#[test]
+fn the_main_scene_opens_and_saves_unchanged() {
+    let dir = std::env::temp_dir().join(format!("moon-gate-editor-{}-main", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.escene");
+    std::fs::write(&path, MAIN_SCENE.1).unwrap();
+    let mut doc = Document::open(&path, scene::classes()).unwrap();
+    assert_eq!(doc.class_of(doc.root()), Some("Title"));
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), MAIN_SCENE.1);
 }
 
 #[test]
@@ -396,8 +410,8 @@ mod play {
     }
 }
 
-/// Every `.escene` under `scenes/` is a level or a piece template, so the
-/// two lossless tests above cover them all.
+/// Every `.escene` under `scenes/` is the main scene, a level or a piece
+/// template, so the lossless tests above cover them all.
 #[test]
 fn every_scene_file_is_a_level_or_a_piece() {
     fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
@@ -421,10 +435,11 @@ fn every_scene_file_is_a_level_or_a_piece() {
         .iter()
         .map(|l| l.path.to_string())
         .chain(PIECE_FILES.iter().map(|&(_, path, _)| path.to_string()))
+        .chain([MAIN_SCENE.0.to_string()])
         .collect();
     listed.sort();
     assert_eq!(
         found, listed,
-        "list each new scene in LEVEL_FILES or PIECE_FILES"
+        "list each new scene in LEVEL_FILES, PIECE_FILES or MAIN_SCENE"
     );
 }

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#0f121f">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>Ember</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: #0f121f;
+            color: #f5eecc;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+            overflow: hidden;
+            overscroll-behavior: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            position: fixed;
+            inset: 0;
+            touch-action: none;
+        }
+        /* The game letterboxes its canvas itself, so the canvas
+           fills the page in any orientation. */
+        #glcanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            background: #0f121f;
+            outline: none;
+            touch-action: none;
+        }
+        #loading {
+            position: fixed;
+            inset: auto 0 3rem 0;
+            text-align: center;
+            opacity: 0.7;
+            pointer-events: none;
+        }
+        #error {
+            display: none;
+            padding: 2rem;
+            text-align: center;
+        }
+        #error h2 { color: #ffbd57; }
+    </style>
+</head>
+<body>
+    <canvas id="glcanvas" tabindex="1"></canvas>
+    <div id="loading" role="status">Loading…</div>
+    <div id="error">
+        <h2>Sorry, this browser cannot run this game.</h2>
+        <p>It needs WebGL. Try a recent version of Chrome, Firefox or Safari.</p>
+    </div>
+
+    <script src="mq_js_bundle.js"></script>
+    <script src="ember_storage.js"></script>
+    <!-- The player runs Luau scripts (ADR-068): the WASI shim Luau's C++ needs. -->
+    <script src="wasi_shim.js"></script>
+    <script>
+        if (typeof load !== 'function') {
+            document.getElementById('glcanvas').style.display = 'none';
+            document.getElementById('loading').remove();
+            document.getElementById('error').style.display = 'block';
+        } else {
+            // macroquad binds keys to the canvas, so it must hold focus for
+            // the arrows and Enter. Swipes and taps need no focus.
+            const canvas = document.getElementById('glcanvas');
+            const focusCanvas = () => canvas.focus({ preventScroll: true });
+            focusCanvas();
+            canvas.addEventListener('pointerdown', focusCanvas);
+            canvas.addEventListener('touchstart', focusCanvas, { passive: true });
+            // Keys whose default action moves focus (Tab) or scrolls or
+            // navigates (arrows, Space, Backspace, Page Up/Down, Home, End).
+            // macroquad's canvas handler stops these too, but only once the
+            // wasm runs and only while the canvas has focus: a Tab pressed
+            // while the game loads would send focus off the canvas and every
+            // key after it would be lost. This listener sits on the window
+            // and only calls preventDefault, so the event still reaches
+            // macroquad's canvas handler first. The page has nothing else
+            // to focus, so a key that lands on the body pulls focus back.
+            const GAME_KEYS = new Set([
+                'Tab', 'Space', 'Backspace',
+                'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+                'PageUp', 'PageDown', 'Home', 'End',
+            ]);
+            window.addEventListener('keydown', (event) => {
+                if (!GAME_KEYS.has(event.code)) return;
+                const target = document.activeElement;
+                if (target !== canvas && target !== document.body && target !== null) return;
+                event.preventDefault();
+                if (target !== canvas) focusCanvas();
+            });
+            canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+            document.addEventListener('gesturestart', (event) => event.preventDefault());
+            // The player asks for the game's files one by one, once its wasm
+            // is compiled. Fetching them all now, side by side, puts them in
+            // the browser's cache by then. The count shown is the player's.
+            fetch('project.files').then((r) => r.text()).then((text) => {
+                const files = text.split('\n').filter(Boolean);
+                files.forEach((file) => fetch(file).catch(() => {}));
+                const loading = document.getElementById('loading');
+                let done = 0;
+                new PerformanceObserver((list) => {
+                    done += list.getEntries()
+                        .filter((e) => e.initiatorType === 'xmlhttprequest').length;
+                    loading.textContent = `Loading… ${Math.min(100, Math.round(100 * done / files.length))}%`;
+                    if (done >= files.length) loading.remove();
+                }).observe({ type: 'resource', buffered: true });
+            }).catch(() => {});
+            fetch('game.eproject').then((r) => r.text()).then((text) => {
+                const name = text.match(/^\s*name:\s*"([^"]+)"/m);
+                if (name) document.title = name[1];
+            }).catch(() => {});
+            load("ember-player.wasm");
+        }
+    </script>
+</body>
+</html>

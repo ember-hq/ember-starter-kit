@@ -1,0 +1,16 @@
+(
+    format: 1,
+    uid: "uid://afterglow_music_act2",
+    nodes: [
+        (
+            name: "Music",
+            class: "MusicPlayer",
+            properties: {
+                "autoplay": Bool(true),
+                "fade_in": Float(1.0),
+                "stream": String("sfx/act2.ogg"),
+                "volume": Float(0.45),
+            },
+        ),
+    ],
+)

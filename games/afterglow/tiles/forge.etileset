@@ -1,0 +1,16 @@
+// The mountain's stone (art/tiles.png, drawn by tools/make_assets.py).
+(
+    texture: "art/tiles.png",
+    filter: Nearest,
+    tile_size: (12.0, 12.0),
+    // Each cell has a 1-pixel copy of its edge around it.
+    margin: 1.0,
+    spacing: 2.0,
+    tiles: [
+        (symbol: '#', name: "rock", atlas: Some((0, 0))),
+        (symbol: '=', name: "crust", atlas: Some((1, 0))),
+        (symbol: 'b', name: "brick", atlas: Some((2, 0)), collides: false),
+        (symbol: 's', name: "soot", atlas: Some((3, 0)), collides: false),
+        (symbol: 'r', name: "rock2", atlas: Some((4, 0))),
+    ],
+)

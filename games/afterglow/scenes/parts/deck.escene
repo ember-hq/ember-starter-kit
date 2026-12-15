@@ -1,0 +1,103 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_deck",
+    nodes: [
+        (
+            name: "Deck",
+            class: "Path2D",
+            script: "scripts/deck.luau",
+            properties: {
+                "points": Array([
+                    Vec2(0.0, 0.0),
+                    Vec2(96.0, 0.0),
+                    Vec2(0.0, 0.0),
+                ]),
+            },
+        ),
+        (
+            name: "Lift",
+            class: "PathFollow2D",
+            parent: ".",
+            script: "scripts/platform.luau",
+            properties: {
+                "looping": Bool(true),
+                "rotates": Bool(false),
+                "speed": Float(40.0),
+                "width": Int(36),
+            },
+        ),
+        (
+            name: "Deck",
+            class: "StaticBody2D",
+            parent: "Lift",
+            properties: {
+                "collision_layer": Int(1),
+                "collision_mask": Int(0),
+            },
+        ),
+        (
+            name: "Shape",
+            class: "CollisionShape2D",
+            parent: "Lift/Deck",
+            properties: {
+                "size": Vec2(36.0, 8.0),
+            },
+        ),
+        (
+            name: "Stone",
+            class: "Shape2D",
+            parent: "Lift/Deck",
+            properties: {
+                "color": Color(0.38, 0.3, 0.29, 1.0),
+                "size": Vec2(36.0, 8.0),
+            },
+        ),
+        (
+            name: "Seam",
+            class: "Shape2D",
+            parent: "Lift/Deck",
+            properties: {
+                "color": Color(0.92, 0.43, 0.16, 1.0),
+                "position": Vec2(0.0, -3.0),
+                "size": Vec2(36.0, 2.0),
+            },
+        ),
+        (
+            name: "Rider",
+            class: "Area2D",
+            parent: "Lift",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+                "position": Vec2(0.0, -8.0),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: "Lift/Rider",
+            properties: {
+                "size": Vec2(48.0, 12.0),
+            },
+        ),
+        (
+            name: "Puff",
+            class: "Particles2D",
+            parent: "Lift/Deck",
+            properties: {
+                "amount": Int(10),
+                "color_end": Color(0.6, 0.2, 0.1, 0.0),
+                "color_start": Color(1.0, 0.6, 0.3, 0.7),
+                "direction": Vec2(0.0, 1.0),
+                "lifetime": Float(1.2),
+                "position": Vec2(0.0, 5.0),
+                "rate": Float(4.0),
+                "seed": Int(8),
+                "size": Float(1.0),
+                "speed_max": Float(10.0),
+                "speed_min": Float(4.0),
+                "spread": Float(40.0),
+            },
+        ),
+    ],
+)

@@ -18,7 +18,19 @@ ember-ui.workspace = true
 ember-render-macroquad.workspace = true
 ember-audio-macroquad.workspace = true
 glam.workspace = true
+serde.workspace = true
+ember-script.workspace = true
+ron.workspace = true
+hound.workspace = true
+vorbis_rs.workspace = true
 
 [[bin]]
 name = "ember-editor"
 path = "src/main.rs"
+
+[dev-dependencies]
+hound.workspace = true
+vorbis_rs.workspace = true
+ember-assets.workspace = true
+png.workspace = true
+ttf-parser.workspace = true

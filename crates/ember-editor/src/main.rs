@@ -1,10 +1,9 @@
-//! `cargo run -p ember-editor -- path/to/scene.escene [--print]`
+//! `cargo run -p ember-editor -- [game folder | scene.escene [--print]]`
 //!
-//! The editor with its built-in demo classes (`Player`, `Sprite`).
+//! The editor with the built-in node library (ADR-069). With no
+//! argument it opens on the start screen (ADR-071).
 //! A game opens its own scenes through `ember_editor::run` (ADR-039).
 
 fn main() {
-    ember_editor::run(ember_editor::EditorConfig::from_args(
-        ember_editor::nodes::classes(),
-    ));
+    ember_editor::launch(ember_scene::builtin_classes());
 }

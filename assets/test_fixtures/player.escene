@@ -20,7 +20,7 @@
         ),
         (
             name: "Sprite",
-            class: "Sprite",
+            class: "Block",
             parent: ".",
             properties: {
                 "size": Vec2(32.0, 32.0),
@@ -29,12 +29,12 @@
         ),
         (
             name: "Gun",
-            class: "Sprite",
+            class: "Block",
             parent: "Sprite",
         ),
         (
             name: "Hitbox",
-            class: "Sprite",
+            class: "Block",
             parent: ".",
             visible: false,
         ),

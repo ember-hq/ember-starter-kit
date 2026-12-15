@@ -1,0 +1,13 @@
+(
+    texture: "art/tiles.png",
+    filter: Nearest,
+    tile_size: (12.0, 12.0),
+    // Each cell has a 1-pixel copy of its edge around it, so a scaled
+    // tile never samples its neighbour.
+    margin: 1.0,
+    spacing: 2.0,
+    tiles: [
+        (symbol: '#', name: "ember", atlas: Some((0, 0))),
+        (symbol: '~', name: "ash", atlas: Some((1, 0))),
+    ],
+)

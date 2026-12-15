@@ -18,10 +18,12 @@
 //! - `draw_rect_rotated` — Pagoda's falling slice pieces (juice) rotate
 //!   as they fall.
 
-use crate::{Camera2d, FontId, RenderFeature, ServerError, TextMetrics, TextureFilter, TextureId};
+use crate::{
+    Camera2d, Circle, FontId, RenderFeature, ServerError, TextMetrics, TextureFilter, TextureId,
+};
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
-use glam::Vec2;
+use glam::{Affine2, Vec2};
 
 pub trait RenderingServer {
     // --- Frame lifecycle ---
@@ -71,6 +73,22 @@ pub trait RenderingServer {
     /// The clip in effect, `None` when drawing is unclipped.
     fn clip_rect(&self) -> Option<Rect>;
 
+    // --- Node transforms (ADR-064) ---
+
+    /// Draw in the space `t` maps into the current one, until the
+    /// matching [`pop_transform`](Self::pop_transform). Nested pushes
+    /// compose (outer first); the camera applies after, clip rects
+    /// ignore it. `begin_frame` clears the stack. Rules:
+    /// [`crate::TransformStack`].
+    fn push_transform(&mut self, t: Affine2);
+
+    /// Restore the transform before the matching push. Popping an empty
+    /// stack is ignored.
+    fn pop_transform(&mut self);
+
+    /// The transform in effect: local space to camera (world) space.
+    fn transform(&self) -> Affine2;
+
     // --- Primitives ---
 
     fn draw_rect(&mut self, rect: Rect, color: Color);
@@ -78,6 +96,16 @@ pub trait RenderingServer {
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color);
     fn draw_circle(&mut self, center: Vec2, radius: f32, color: Color);
     fn draw_circle_outline(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color);
+
+    /// Many filled circles at once, in order, at the current z, as if
+    /// each were a [`draw_circle`](Self::draw_circle) (v0.3 U5). A
+    /// backend draws them as one batch: particles go through here. The
+    /// default draws them one by one.
+    fn draw_circles(&mut self, circles: &[Circle]) {
+        for c in circles {
+            self.draw_circle(c.center, c.radius, c.color);
+        }
+    }
 
     // --- Shapes (ADR-042). Angles in radians, clockwise on screen. ---
 

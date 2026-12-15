@@ -1,0 +1,12 @@
+// A floating ember (art/mote.png: 8 × 8 frames).
+(
+    texture: "art/mote.png",
+    filter: Nearest,
+    frame_size: (8.0, 8.0),
+    columns: 4,
+    spacing: 2.0,
+    margin: 1.0,
+    clips: [
+        (name: "pulse", frames: [0, 1, 2, 3, 2, 1], fps: 8.0),
+    ],
+)

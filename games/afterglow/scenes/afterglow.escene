@@ -1,0 +1,56 @@
+(
+    format: 1,
+    uid: "uid://afterglow_glow",
+    nodes: [
+        (
+            name: "Afterglow",
+            class: "KinematicBody2D",
+            script: "scripts/afterglow.luau",
+            groups: ["glows"],
+            properties: {
+                "collision_layer": Int(2),
+                "collision_mask": Int(0),
+            },
+        ),
+        (
+            name: "Body",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(10.0, 14.0),
+            },
+        ),
+        (
+            name: "Look",
+            class: "AnimatedSprite",
+            parent: ".",
+            properties: {
+                "clip": String("run"),
+                "frames": String("sprites/spark.esprites"),
+                "playing": Bool(true),
+                "position": Vec2(-12.0, -17.0),
+                "tint": Color(1.0, 0.55, 0.3, 0.45),
+                "z": Float(-1.0),
+            },
+        ),
+        (
+            name: "Trail",
+            class: "Particles2D",
+            parent: ".",
+            properties: {
+                "amount": Int(12),
+                "color_end": Color(1.0, 0.3, 0.1, 0.0),
+                "color_start": Color(1.0, 0.7, 0.35, 0.6),
+                "direction": Vec2(0.0, -1.0),
+                "emitting": Bool(false),
+                "lifetime": Float(0.4),
+                "position": Vec2(0.0, 4.0),
+                "rate": Float(20.0),
+                "size": Float(1.0),
+                "speed_max": Float(12.0),
+                "speed_min": Float(4.0),
+                "spread": Float(60.0),
+            },
+        ),
+    ],
+)

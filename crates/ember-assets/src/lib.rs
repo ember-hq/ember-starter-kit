@@ -7,7 +7,12 @@ mod asset;
 mod error;
 mod handle;
 mod id;
+pub mod persistence;
+// A game as a project folder: `game.eproject` (ADR-067).
+pub mod project;
 mod server;
+// Key/value saves: files on native, localStorage on web (ADR-058).
+pub mod storage;
 mod uid_registry;
 
 pub use asset::{Asset, AssetLoadContext, AudioClip, Font, RonAsset, Texture};

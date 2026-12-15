@@ -1,0 +1,80 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_crumble",
+    nodes: [
+        (
+            name: "Crumble",
+            class: "StaticBody2D",
+            script: "scripts/crumble.luau",
+            groups: ["crumbles"],
+            properties: {
+                "collision_layer": Int(1),
+                "collision_mask": Int(0),
+            },
+        ),
+        (
+            name: "Shape",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(24.0, 12.0),
+            },
+        ),
+        (
+            name: "Stone",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.42, 0.24, 0.2, 1.0),
+                "size": Vec2(22.0, 12.0),
+            },
+        ),
+        (
+            name: "Crack",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(1.0, 0.45, 0.15, 1.0),
+                "position": Vec2(0.0, -5.0),
+                "size": Vec2(22.0, 2.0),
+            },
+        ),
+        (
+            name: "Top",
+            class: "Area2D",
+            parent: ".",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+                "position": Vec2(0.0, -10.0),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: "Top",
+            properties: {
+                "size": Vec2(22.0, 8.0),
+            },
+        ),
+        (
+            name: "Dust",
+            class: "Particles2D",
+            parent: ".",
+            properties: {
+                "amount": Int(12),
+                "color_end": Color(0.3, 0.2, 0.18, 0.0),
+                "color_start": Color(0.6, 0.35, 0.25, 1.0),
+                "direction": Vec2(0.0, 1.0),
+                "emitting": Bool(false),
+                "lifetime": Float(0.6),
+                "one_shot": Bool(true),
+                "seed": Int(12),
+                "size": Float(1.5),
+                "speed_max": Float(30.0),
+                "speed_min": Float(10.0),
+                "spread": Float(80.0),
+            },
+        ),
+    ],
+)

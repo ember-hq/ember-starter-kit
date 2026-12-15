@@ -25,8 +25,16 @@ impl UidRegistry {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(AssetError::Io(format!("{}: {e}", file.display()))),
         };
-        let parsed: RegistryFile = ron::from_str(&text)
-            .map_err(|e| AssetError::Parse(format!("{}: {e}", file.display())))?;
+        Self::from_ron(&text).map_err(|e| match e {
+            AssetError::Parse(m) => AssetError::Parse(format!("{}: {m}", file.display())),
+            other => other,
+        })
+    }
+
+    /// A registry from the text of `uid_registry.ron`.
+    pub fn from_ron(text: &str) -> Result<Self, AssetError> {
+        let parsed: RegistryFile =
+            ron::from_str(text).map_err(|e| AssetError::Parse(e.to_string()))?;
         let mut reg = Self::default();
         for (path, uid) in parsed.assets {
             let uid = Uid::parse(&uid)?;
@@ -37,6 +45,12 @@ impl UidRegistry {
     }
 
     pub fn save(&self, file: &Path) -> Result<(), AssetError> {
+        std::fs::write(file, self.to_ron())
+            .map_err(|e| AssetError::Io(format!("{}: {e}", file.display())))
+    }
+
+    /// The text of `uid_registry.ron`.
+    pub fn to_ron(&self) -> String {
         let data = RegistryFile {
             assets: self
                 .by_path
@@ -44,12 +58,11 @@ impl UidRegistry {
                 .map(|(p, u)| (p.clone(), u.as_str().to_string()))
                 .collect(),
         };
-        let text = ron::ser::to_string_pretty(
+        ron::ser::to_string_pretty(
             &data,
             ron::ser::PrettyConfig::default().new_line("\n".into()),
         )
-        .expect("registry serializes");
-        std::fs::write(file, text).map_err(|e| AssetError::Io(format!("{}: {e}", file.display())))
+        .expect("registry serializes")
     }
 
     pub fn uid_for_path(&self, path: &str) -> Option<&Uid> {
@@ -82,6 +95,18 @@ impl UidRegistry {
         self.by_uid.insert(uid.clone(), path.to_string());
         self.by_path.insert(path.to_string(), uid.clone());
         uid
+    }
+
+    /// Forget `path` (its file was deleted). Returns its UID.
+    pub fn remove(&mut self, path: &str) -> Option<Uid> {
+        let uid = self.by_path.remove(path)?;
+        self.by_uid.remove(&uid);
+        Some(uid)
+    }
+
+    /// Every registered path, sorted.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.by_path.keys().map(String::as_str)
     }
 
     /// Moves the entry to `new`, keeping its UID.

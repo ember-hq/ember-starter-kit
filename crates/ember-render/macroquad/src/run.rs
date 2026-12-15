@@ -62,6 +62,17 @@ async fn run_inner<L: MainLoop + InputSink>(mut game: L, confirm_close: bool) {
         if !stepper.frame(&mut game, dt) {
             break;
         }
+        // `eprintln!` reaches no console on the web: errors the game
+        // kept running past go to the browser's.
+        #[cfg(target_arch = "wasm32")]
+        {
+            for warning in game.take_warnings() {
+                macroquad::logging::warn!("⚠️  {}", warning);
+            }
+            for error in game.take_errors() {
+                macroquad::logging::error!("⚠️  {}", error);
+            }
+        }
         frames += 1;
         if let Some(shot) = screenshot.as_ref().filter(|s| frames >= s.frame) {
             get_screen_data().export_png(&shot.path);
@@ -184,6 +195,74 @@ fn to_icon(icon: &WindowIcon) -> Option<Icon> {
 pub fn run_window_with<L: MainLoop + InputSink + 'static>(config: WindowConfig, game: L) {
     let confirm = config.confirm_close;
     Window::from_config(config.to_conf(), run_inner(game, confirm));
+}
+
+/// The files fetched so far: path → bytes, or why the fetch failed.
+pub type Fetched = std::collections::HashMap<String, Result<Vec<u8>, String>>;
+
+/// What [`run_window_fetching`]'s step asks for next.
+pub enum FetchStep<L> {
+    /// Fetch these paths (relative to the page on the web, to the
+    /// working folder natively), then call the step again.
+    Files(Vec<String>),
+    /// Everything is here: play this game.
+    Run(L),
+    /// Stop and show this message in the window.
+    Fail(String),
+}
+
+/// Open the window, then fetch files until `step` has what it needs and
+/// returns the game (ADR-067: the web player reads its project this way,
+/// since the web has no filesystem). Each call sees every file fetched
+/// so far. A `Fail` stays on screen until the window closes.
+pub fn run_window_fetching<L, F>(config: WindowConfig, mut step: F)
+where
+    L: MainLoop + InputSink + 'static,
+    F: FnMut(&Fetched) -> FetchStep<L> + 'static,
+{
+    let confirm = config.confirm_close;
+    Window::from_config(config.to_conf(), async move {
+        let mut fetched = Fetched::new();
+        loop {
+            match step(&fetched) {
+                FetchStep::Files(paths) => {
+                    for path in paths {
+                        let got = macroquad::file::load_file(&path).await.map_err(|e| {
+                            eprintln!("fetch {path}: {e}");
+                            e.to_string()
+                        });
+                        fetched.insert(path, got);
+                    }
+                }
+                FetchStep::Run(game) => {
+                    run_inner(game, confirm).await;
+                    return;
+                }
+                FetchStep::Fail(message) => {
+                    eprintln!("{message}");
+                    show_message(&message).await;
+                    return;
+                }
+            }
+        }
+    });
+}
+
+/// Draw `message` until the window closes.
+async fn show_message(message: &str) {
+    use macroquad::color::{BLACK, WHITE};
+    use macroquad::text::draw_text;
+    use macroquad::window::clear_background;
+    loop {
+        clear_background(BLACK);
+        for (i, line) in message.lines().enumerate() {
+            draw_text(line, 24.0, 48.0 + 32.0 * i as f32, 28.0, WHITE);
+        }
+        if is_quit_requested() {
+            return;
+        }
+        next_frame().await;
+    }
 }
 
 #[cfg(test)]

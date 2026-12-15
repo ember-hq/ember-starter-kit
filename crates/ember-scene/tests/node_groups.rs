@@ -209,6 +209,7 @@ fn scene_writer_writes_groups() {
         visible: true,
         z: 0.0,
         groups: vec!["boards".into()],
+        script: None,
     });
     let scene = w.finish().unwrap();
     assert!(scene.to_ron().contains("groups"));

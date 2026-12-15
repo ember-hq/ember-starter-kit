@@ -1,0 +1,82 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_cache",
+    nodes: [
+        (
+            name: "Cache",
+            class: "Area2D",
+            script: "scripts/cache.luau",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+                "unlock": String("wall_jump"),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(12.0, 12.0),
+            },
+        ),
+        (
+            name: "Gem",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Halo",
+            class: "Shape2D",
+            parent: "Gem",
+            properties: {
+                "color": Color(0.5, 0.8, 1.0, 0.18),
+                "radius": Float(9.0),
+                "shape": String("Circle"),
+                "z": Float(-1.0),
+            },
+        ),
+        (
+            name: "Pulse",
+            class: "Tween",
+            parent: "Gem/Halo",
+            properties: {
+                "duration": Float(0.9),
+                "ease": String("SineInOut"),
+                "property": String("radius"),
+                "repeat": String("PingPong"),
+                "to": Float(12.0),
+            },
+        ),
+        (
+            name: "Stone",
+            class: "Shape2D",
+            parent: "Gem",
+            properties: {
+                "color": Color(0.6, 0.85, 1.0, 1.0),
+                "radius": Float(5.0),
+                "shape": String("Polygon"),
+                "sides": Int(4),
+            },
+        ),
+        (
+            name: "Burst",
+            class: "Particles2D",
+            parent: ".",
+            properties: {
+                "amount": Int(24),
+                "color_end": Color(0.3, 0.5, 1.0, 0.0),
+                "color_start": Color(0.7, 0.9, 1.0, 1.0),
+                "direction": Vec2(0.0, -1.0),
+                "emitting": Bool(false),
+                "lifetime": Float(0.8),
+                "one_shot": Bool(true),
+                "seed": Int(21),
+                "size": Float(1.5),
+                "speed_max": Float(50.0),
+                "speed_min": Float(20.0),
+                "spread": Float(180.0),
+            },
+        ),
+    ],
+)

@@ -12,6 +12,7 @@
 //! `ember-editor` cannot depend on games (layers), so the dependency
 //! points the other way: the game's example depends on the editor.
 
+use crate::app::start::{self, StartScreen};
 use crate::app::{EditorApp, WINDOW_H, WINDOW_W, build_app_tree};
 use crate::{Document, value};
 use ember_assets::AssetServer;
@@ -26,7 +27,9 @@ use std::path::{Path, PathBuf};
 
 /// What the editor opens, and with which classes.
 pub struct EditorConfig {
-    /// Every class the scene uses.
+    /// Every class the scene uses: the game's, and the built-in node
+    /// library (added by [`Self::new`]; a game class of the same name
+    /// wins).
     pub classes: ClassDB,
     /// The `.escene` file to open and save.
     pub scene: PathBuf,
@@ -44,7 +47,10 @@ pub struct EditorConfig {
 pub const USAGE: &str = "usage: <editor> <scene.escene> [--print]";
 
 impl EditorConfig {
-    pub fn new(classes: ClassDB, scene: impl Into<PathBuf>) -> Self {
+    pub fn new(mut classes: ClassDB, scene: impl Into<PathBuf>) -> Self {
+        // Library nodes can be added to any game's scene (ADR-069).
+        ember_scene::register_builtin(&mut classes);
+        ember_ui::register_classes(&mut classes);
         Self {
             classes,
             scene: scene.into(),
@@ -139,6 +145,111 @@ pub fn run(config: EditorConfig) {
         WINDOW_H as i32,
     )
     .confirm_close(true);
+    run_window_with(window, editor);
+}
+
+/// What the `ember-editor` command opens (ADR-071).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Launch {
+    /// No argument: the start screen.
+    Start,
+    /// A project folder, or its `game.eproject`.
+    Project(PathBuf),
+    /// One `.escene` (`print`: the outline, no window), as before E1.
+    Scene { scene: PathBuf, print: bool },
+}
+
+pub const LAUNCH_USAGE: &str =
+    "usage: ember-editor [<game folder> | <game.eproject> | <scene.escene> [--print]]";
+
+impl Launch {
+    /// From command-line arguments (without the program name).
+    pub fn parse<I, S>(args: I) -> Result<Self, String>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let args: Vec<String> = args.into_iter().map(Into::into).collect();
+        let print = args.iter().any(|a| a == "--print");
+        if let Some(bad) = args.iter().find(|a| a.starts_with("--") && *a != "--print") {
+            return Err(format!("unknown option {bad}\n{LAUNCH_USAGE}"));
+        }
+        let Some(path) = args.iter().find(|a| !a.starts_with("--")) else {
+            return if print {
+                Err(LAUNCH_USAGE.into())
+            } else {
+                Ok(Self::Start)
+            };
+        };
+        let path = PathBuf::from(path);
+        if path.extension().is_some_and(|e| e == "escene") {
+            return Ok(Self::Scene { scene: path, print });
+        }
+        if print {
+            return Err(format!("--print takes a .escene\n{LAUNCH_USAGE}"));
+        }
+        crate::project::project_dir(&path)
+            .map(Self::Project)
+            .ok_or_else(|| format!("{}: not a game folder (no game.eproject)", path.display()))
+    }
+}
+
+/// The `ember-editor` command: the start screen, a project, or a scene
+/// (see [`Launch`]), with `classes` (the built-in library added).
+/// Exits the process on a bad argument.
+pub fn launch(mut classes: ClassDB) {
+    let launch = Launch::parse(std::env::args().skip(1)).unwrap_or_else(|e| {
+        eprintln!("ember-editor: {e}");
+        std::process::exit(2);
+    });
+    // A scene inside a game folder opens with its game: its nested
+    // scenes and textures are named from the game folder.
+    let (dir, on) = match launch {
+        Launch::Scene { scene, print } => {
+            match crate::project::project_of_scene(&scene).filter(|_| !print) {
+                Some(dir) => (dir, scene.canonicalize().ok()),
+                None => {
+                    let config = EditorConfig::new(classes, scene);
+                    run(EditorConfig { print, ..config });
+                    return;
+                }
+            }
+        }
+        Launch::Project(dir) => (dir, None),
+        Launch::Start => {
+            ember_scene::register_builtin(&mut classes);
+            ember_ui::register_classes(&mut classes);
+            let screen = StartScreen::new(classes, crate::recent::editor_storage());
+            open_window("Ember Editor", start::build_start_tree(screen));
+            return;
+        }
+    };
+    ember_scene::register_builtin(&mut classes);
+    ember_ui::register_classes(&mut classes);
+    let store = crate::recent::editor_storage();
+    match crate::project::open_project_on(&dir, on.as_deref(), std::sync::Arc::new(classes)) {
+        Ok(opened) => {
+            crate::recent::remember(&store, &opened.project.name, &opened.dir);
+            let title = format!("Ember Editor — {}", opened.project.name);
+            open_window(&title, build_app_tree(opened.app.with_storage(store)));
+        }
+        Err(e) => {
+            eprintln!("ember-editor: {}: {e}", dir.display());
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Open the editor window on `tree`.
+fn open_window(title: &str, tree: ember_scene::NodeTree) {
+    let editor = SceneLoop::new(
+        tree,
+        MacroquadRenderer::new(),
+        MacroquadAudio::new(),
+        Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
+    )
+    .with_viewport_following_window();
+    let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32).confirm_close(true);
     run_window_with(window, editor);
 }
 

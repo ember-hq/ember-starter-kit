@@ -1,0 +1,29 @@
+(
+    format: 1,
+    uid: "uid://editor_scripted",
+    nodes: [
+        (
+            name: "Root",
+            class: "Node2D",
+        ),
+        (
+            name: "Bob",
+            class: "Shape2D",
+            parent: ".",
+            script: "scripts/bob.luau",
+            properties: {
+                "height": Float(12.0),
+                "position": Vec2(40.0, 20.0),
+                "speed": Int(3),
+            },
+        ),
+        (
+            name: "Plain",
+            class: "Shape2D",
+            parent: "Bob",
+            properties: {
+                "radius": Float(4.0),
+            },
+        ),
+    ],
+)

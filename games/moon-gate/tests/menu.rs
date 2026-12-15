@@ -2,10 +2,10 @@
 //! persistent `Progress` (ADR-059) that remembers bests, stars, open
 //! levels and the sound switch across scene changes and runs.
 
+use ember::assets::storage::Storage;
 use ember::input::{TouchPhase, TouchPoint};
 use ember::prelude::*;
 use ember::servers::{MockAudio, MockRenderer, RecordedAudioCall};
-use ember::stdlib::storage::Storage;
 use moon_gate::Dir;
 use moon_gate::menu::{self, Entry, LevelSelect, TileState, Title};
 use moon_gate::progress::{PROGRESS, Progress, SAVE_KEY, SaveData};

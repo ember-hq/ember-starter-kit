@@ -6,7 +6,7 @@ use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle};
 use ember_core::{ClassDB, Variant};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -53,6 +53,10 @@ struct NodeEntry {
     /// Nested scene path, mutually exclusive with `class`.
     #[serde(default, skip_serializing_if = "is_empty")]
     instance: String,
+    /// The script attached to the node (ADR-068), from the project
+    /// root. Its exported fields are written in `properties`.
+    #[serde(default, skip_serializing_if = "is_empty")]
+    script: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     properties: BTreeMap<String, Variant>,
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
@@ -97,6 +101,9 @@ pub struct NodeOrigin {
     /// loading. While it still holds that value, the save writes the
     /// file's own text for it (`Int(5)` stays `Int(5)`).
     pub loaded: BTreeMap<String, Variant>,
+    /// The written keys that went to the node's script, as its exports.
+    /// The save writes those from the script, so one taken out stays out.
+    pub script_keys: BTreeSet<String>,
     /// Set on the root of an `instance:` entry (ADR-060): a resave
     /// writes it back as `instance:` plus its overrides.
     pub instance: Option<InstanceOrigin>,
@@ -118,6 +125,10 @@ pub struct InstanceOrigin {
     pub z: f32,
     /// Groups the nested scene gave its root.
     pub groups: Vec<String>,
+    /// The script the nested scene gave its root (ADR-068).
+    pub script: Option<String>,
+    /// The values the nested scene set for that script's exports.
+    pub script_values: BTreeMap<String, Variant>,
 }
 
 impl InstanceOrigin {
@@ -139,6 +150,11 @@ impl InstanceOrigin {
             visible: node.visible(),
             z: node.z(),
             groups: tree.groups_of(id).to_vec(),
+            script: tree.script(id).map(|s| s.path.clone()),
+            script_values: tree
+                .script(id)
+                .map(|s| s.overrides.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -591,15 +607,30 @@ impl PackedScene {
             root
         };
         let mut finish = |tree: &mut NodeTree| -> Result<(), SceneError> {
+            // An instance root keeps the nested scene's script unless the
+            // entry sets its own: the entry's other keys are that
+            // script's exported fields (ADR-086).
+            let nested = if n.script.is_empty() {
+                tree.script(id).cloned()
+            } else {
+                None
+            };
             let node = tree.get_mut(id).ok_or(SceneError::NotFound(id))?;
             node.set_name(n.name.clone());
+            // A scripted node's other keys are its script's exported
+            // fields (ADR-068).
+            let scripted = !n.script.is_empty() || nested.is_some();
+            let mut overrides = BTreeMap::new();
             for (key, value) in &n.properties {
                 origin.written.insert(key.clone(), value.clone());
                 let set = node.set_property(key, value);
                 if let Some(back) = node.get_property(key) {
                     origin.loaded.insert(key.clone(), back);
                 }
-                if !set {
+                if !set && scripted && node.get_property(key).is_none() {
+                    origin.script_keys.insert(key.clone());
+                    overrides.insert(key.clone(), value.clone());
+                } else if !set {
                     eprintln!(
                         "warning: scene `{}`: node `{}` ignores property `{key}`",
                         self.file.uid, n.name
@@ -611,6 +642,14 @@ impl PackedScene {
             }
             if n.z != 0.0 {
                 node.set_property("z", &Variant::Float(f64::from(n.z)));
+            }
+            if !n.script.is_empty() {
+                let mut script = crate::script::ScriptRef::new(n.script.clone());
+                script.overrides = overrides;
+                tree.set_script(id, script);
+            } else if let Some(mut script) = nested.filter(|_| !overrides.is_empty()) {
+                script.overrides.extend(overrides);
+                tree.set_script(id, script);
             }
             if let Some((parent, _)) = path.rsplit_once('/') {
                 tree.attach(id, ids[parent])?;
@@ -639,9 +678,17 @@ impl PackedScene {
             let class = tree
                 .get(target)
                 .and_then(|n| classes.class_of(Any::type_id(n.as_any())));
-            let wired = class.is_some_and(|class| {
+            let mut wired = class.is_some_and(|class| {
                 classes.wire_connection(class, &c.signal, &c.method, tree, target)
             });
+            // A scripted target: the script's method, through the host
+            // (ADR-068), hearing only `from`.
+            if !wired && tree.script(target).is_some() {
+                let source = Self::lookup(&self.file, &self.paths, &c.from)
+                    .map(|i| ids[self.paths[i].as_str()]);
+                crate::script::connect_script(tree, source, &c.signal, target, &c.method);
+                wired = true;
+            }
             if !wired {
                 eprintln!(
                     "warning: scene `{}`: `{}` has no receiver `{}` for `{}`",
@@ -697,6 +744,8 @@ pub struct NodeRecord {
     pub z: f32,
     /// Groups, in join order (ADR-051); empty writes no `groups:` key.
     pub groups: Vec<String>,
+    /// The attached script (ADR-068); `None` writes no `script:` key.
+    pub script: Option<String>,
 }
 
 /// Builds an `.escene` file node by node (ADR-037). Nodes are
@@ -741,6 +790,7 @@ impl SceneWriter {
             class: node.class,
             parent: node.parent.unwrap_or_default(),
             instance: String::new(),
+            script: node.script.unwrap_or_default(),
             properties: node.properties,
             visible: node.visible,
             z: node.z,
@@ -756,6 +806,7 @@ impl SceneWriter {
             class: String::new(),
             parent: node.parent.unwrap_or_default(),
             instance: path.to_string(),
+            script: node.script.unwrap_or_default(),
             properties: node.properties,
             visible: node.visible,
             z: node.z,
@@ -912,7 +963,7 @@ impl PackedScene {
             .iter()
             .filter(|&&k| k != "visible" && k != "z")
             .filter_map(|&k| Some((k, node.get_property(k)?)));
-        let properties: BTreeMap<String, Variant> = match origins.and_then(|o| o.get(&id)) {
+        let mut properties: BTreeMap<String, Variant> = match origins.and_then(|o| o.get(&id)) {
             None => exported.map(|(k, v)| (k.to_string(), v)).collect(),
             Some(o) => {
                 let origin = Some(o);
@@ -940,21 +991,59 @@ impl PackedScene {
                         None => {}
                     }
                 }
-                // Keys the node does not export (unknown or ignored).
+                // Keys the node does not export (unknown or ignored). Those
+                // its script took are written from the script below (as
+                // edited), so a value taken out stays out.
+                let scripted = tree.script(id).is_some();
                 for (k, v) in origin.map(|o| &o.written).into_iter().flatten() {
+                    if scripted && o.script_keys.contains(k) {
+                        continue;
+                    }
                     props.entry(k.clone()).or_insert_with(|| v.clone());
                 }
                 props
             }
         };
+        let script = tree.script(id);
+        for (k, v) in script.iter().flat_map(|s| &s.overrides) {
+            properties.insert(k.clone(), v.clone());
+        }
+        // A scene may say `visible` and `z` as properties: they stay
+        // there (as written while unchanged), and the header fields keep
+        // their defaults: one place, as the file had it.
+        let mut visible = node.visible();
+        if let Some(written) = properties.get_mut("visible") {
+            if written.as_bool() != Some(visible) {
+                *written = Variant::Bool(visible);
+            }
+            visible = true;
+        }
+        let mut z = node.z();
+        if let Some(written) = properties.get_mut("z") {
+            if written.as_f64().map(|f| f as f32) != Some(z) {
+                *written = Variant::Float(z.into());
+            }
+            z = 0.0;
+        } else {
+            // The header's `z: 0` means the class's own z (UI controls
+            // draw at 100): write a z only where it differs from that,
+            // and a 0 the header can't say as a property.
+            let default_z = classes.instantiate_node(class).map_or(0.0, |d| d.z());
+            if z == default_z {
+                z = 0.0;
+            } else if z == 0.0 {
+                properties.insert("z".into(), Variant::Float(0.0));
+            }
+        }
         w.write_node(NodeRecord {
             name: name.clone(),
             class: class.to_string(),
             parent: parent.map(str::to_string),
             properties,
-            visible: node.visible(),
-            z: node.z(),
+            visible,
+            z,
             groups: tree.groups_of(id).to_vec(),
+            script: script.map(|s| s.path.clone()),
         });
         // Paths of this node's children, relative to the root.
         let here = match parent {
@@ -970,8 +1059,8 @@ impl PackedScene {
 
     /// An instance root as `instance:` plus its overrides: properties
     /// its entry wrote (as written while unchanged), any other that
-    /// differs from the nested root as built, unknown keys, and
-    /// `visible`, `z` and groups where they differ (ADR-060).
+    /// differs from the nested root as built, its script's values by the
+    /// same rule, unknown keys, and `visible`, `z` and groups where they differ (ADR-060).
     fn write_instance_root(
         tree: &NodeTree,
         id: NodeId,
@@ -996,9 +1085,28 @@ impl PackedScene {
                 properties.insert(k.to_string(), v);
             }
         }
+        // The script's values as they are now: those the entry wrote, and
+        // any other than the nested scene's own.
+        let current = tree.script(id);
+        let same_script = current.map(|s| &s.path) == instance.script.as_ref();
+        for (k, v) in current.iter().flat_map(|s| &s.overrides) {
+            let nested = same_script && instance.script_values.get(k) == Some(v);
+            if !nested || origin.written.contains_key(k) {
+                properties.insert(k.clone(), v.clone());
+            }
+        }
+        // Keys the node does not list, as written. One that went to the
+        // script and is gone was taken out, and stays out.
         for (k, v) in &origin.written {
+            if current.is_some() && origin.script_keys.contains(k) {
+                continue;
+            }
             properties.entry(k.clone()).or_insert_with(|| v.clone());
         }
+        // The entry's own script, if it set one over the nested scene's.
+        let script = current
+            .map(|s| s.path.clone())
+            .filter(|p| instance.script.as_ref() != Some(p));
         // An entry can only hide a node or give it a z: the nested
         // scene's own values come back when the entry says nothing.
         let visible = node.visible() || !instance.visible;
@@ -1022,6 +1130,7 @@ impl PackedScene {
                 visible,
                 z,
                 groups,
+                script,
             },
             &instance.path,
         );

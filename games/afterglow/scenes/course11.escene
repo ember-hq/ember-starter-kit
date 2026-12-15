@@ -1,0 +1,612 @@
+(
+    format: 1,
+    uid: "uid://course11_fbda7ad5",
+    nodes: [
+        (
+            name: "Course11",
+            class: "Node2D",
+            script: "scripts/course.luau",
+            properties: {
+                "height": Int(180),
+                "id": Int(11),
+                "width": Int(1236),
+            },
+        ),
+        (
+            name: "Sky",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.07, 0.05, 0.08, 1.0),
+                "position": Vec2(618.0, 90.0),
+                "size": Vec2(1236.0, 180.0),
+                "z": Float(-10.0),
+            },
+        ),
+        (
+            name: "Far",
+            class: "Node2D",
+            parent: ".",
+            script: "scripts/parallax.luau",
+            properties: {
+                "factor": Float(0.15),
+                "height": Int(180),
+                "width": Int(1236),
+                "z": Float(-9.0),
+            },
+        ),
+        (
+            name: "Sky0",
+            class: "Sprite",
+            parent: "Far",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "position": Vec2(0.0, 0.0),
+                "texture": String("art/sky_ash_far.png"),
+            },
+        ),
+        (
+            name: "Sky1",
+            class: "Sprite",
+            parent: "Far",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "position": Vec2(320.0, 0.0),
+                "texture": String("art/sky_ash_far.png"),
+            },
+        ),
+        (
+            name: "Sky2",
+            class: "Sprite",
+            parent: "Far",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "position": Vec2(640.0, 0.0),
+                "texture": String("art/sky_ash_far.png"),
+            },
+        ),
+        (
+            name: "Near",
+            class: "Node2D",
+            parent: ".",
+            script: "scripts/parallax.luau",
+            properties: {
+                "factor": Float(0.35),
+                "height": Int(180),
+                "width": Int(1236),
+                "z": Float(-8.0),
+            },
+        ),
+        (
+            name: "Sky0",
+            class: "Sprite",
+            parent: "Near",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "position": Vec2(0.0, 0.0),
+                "texture": String("art/sky_ash_near.png"),
+            },
+        ),
+        (
+            name: "Sky1",
+            class: "Sprite",
+            parent: "Near",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "position": Vec2(320.0, 0.0),
+                "texture": String("art/sky_ash_near.png"),
+            },
+        ),
+        (
+            name: "Sky2",
+            class: "Sprite",
+            parent: "Near",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "position": Vec2(640.0, 0.0),
+                "texture": String("art/sky_ash_near.png"),
+            },
+        ),
+        (
+            name: "Sky3",
+            class: "Sprite",
+            parent: "Near",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "position": Vec2(960.0, 0.0),
+                "texture": String("art/sky_ash_near.png"),
+            },
+        ),
+        (
+            name: "Scenery",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Prop1",
+            class: "Sprite",
+            parent: "Scenery",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "flip_h": Bool(true),
+                "modulate": Color(0.65847933, 0.63214016, 0.7111577, 1.0),
+                "position": Vec2(35.883118, 108.0863),
+                "region_position": Vec2(0.0, 0.0),
+                "region_size": Vec2(48.0, 48.0),
+                "texture": String("art/props_ash.png"),
+            },
+        ),
+        (
+            name: "Prop2",
+            class: "Sprite",
+            parent: "Scenery",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "flip_h": Bool(true),
+                "modulate": Color(0.5352587, 0.51384836, 0.5780794, 1.0),
+                "position": Vec2(179.77301, 96.0863),
+                "region_position": Vec2(48.0, 0.0),
+                "region_size": Vec2(48.0, 48.0),
+                "texture": String("art/props_ash.png"),
+            },
+        ),
+        (
+            name: "Prop3",
+            class: "Sprite",
+            parent: "Scenery",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "flip_h": Bool(false),
+                "modulate": Color(0.53636193, 0.5149075, 0.5792709, 1.0),
+                "position": Vec2(552.07166, 107.834045),
+                "region_position": Vec2(96.0, 0.0),
+                "region_size": Vec2(48.0, 48.0),
+                "texture": String("art/props_ash.png"),
+            },
+        ),
+        (
+            name: "Prop4",
+            class: "Sprite",
+            parent: "Scenery",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "flip_h": Bool(false),
+                "modulate": Color(0.5960288, 0.5721876, 0.6437111, 1.0),
+                "position": Vec2(810.07837, 95.83411),
+                "region_position": Vec2(0.0, 0.0),
+                "region_size": Vec2(48.0, 48.0),
+                "texture": String("art/props_ash.png"),
+            },
+        ),
+        (
+            name: "Prop5",
+            class: "Sprite",
+            parent: "Scenery",
+            properties: {
+                "centered": Bool(false),
+                "filter": String("Nearest"),
+                "flip_h": Bool(true),
+                "modulate": Color(0.64644915, 0.62059116, 0.69816506, 1.0),
+                "position": Vec2(1000.048, 107.98273),
+                "region_position": Vec2(0.0, 0.0),
+                "region_size": Vec2(48.0, 48.0),
+                "texture": String("art/props_ash.png"),
+            },
+        ),
+        (
+            name: "Ground",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(12.0, 12.0),
+                "collision_layer": Int(1),
+                "rows": Array([
+                    String("=                                                                                                   ==="),
+                    String("#                                                                                                   ###"),
+                    String("#                                                                                                   ###"),
+                    String("#                                                                                                   ###"),
+                    String("#                                                                                                   ###"),
+                    String("#                                                                                                   ##r"),
+                    String("#                                                                                                   ###"),
+                    String("#                                                                                                   #r#"),
+                    String("#                                                                                                   ###"),
+                    String("#                                                                                                   r##"),
+                    String("#                                                                                                   ###"),
+                    String("r                                  ###                                                              ###"),
+                    String("#            ########    ####sss######                  ###    ############                         ###"),
+                    String("##########   ########    #############    #################    ############    #######sss##############"),
+                    String("##########   ########    #############    #################    ############    ########################"),
+                ]),
+                "tile_set": String("tiles/forge.etileset"),
+                "visible": Bool(false),
+            },
+        ),
+        (
+            name: "Skin",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(12.0, 12.0),
+                "rows": Array([
+                    String("M                                                                                                   GOO"),
+                    String("N                                                                                                   HPP"),
+                    String("N                                                                                                   HPP"),
+                    String("N                                                                                                   HPd"),
+                    String("N                                                                                                   HPP"),
+                    String("N                                                                                                   HdP"),
+                    String("N                                                                                                   HdP"),
+                    String("N                                                                                                   Hdd"),
+                    String("N                                                                                                   Hdd"),
+                    String("N                                                                                                   HPd"),
+                    String("N                                                                                                   Hdd"),
+                    String("N                                  GOM                                                              Hdd"),
+                    String("F            GOOOOOOM    GOOOUUUOOOfPN                  GOM    GOOOOOOOOOOM                         Fdd"),
+                    String("HOOOOOOOOM   HPPPPPPN    HQQQQPPPPPPSN    GOOOOOOOOOOOOOPPN    HPPQRPPPPPPN    GOOOOOOUUUOOOOOOOOOOONdP"),
+                    String("DLLLLLLLLJ   DLLLLLLJ    DLLLLLLLLLLLJ    DLLLLLLLLLLLLLLLJ    DLLLLLLLLLLJ    DLLLLLLLLLLLLLLLLLLLLJdd"),
+                ]),
+                "tile_set": String("tiles/skin_soot.etileset"),
+                "z": Float(0.0),
+            },
+        ),
+        (
+            name: "Decor",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(12.0, 12.0),
+                "rows": Array([
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                    String("                                    X                                                              "),
+                    String("              W  X a      W      X                       a      W  X  a  W                         "),
+                    String("   W X  a                                   W  X  a  W                           X  a      W XXX aX"),
+                    String("                                                                                                   "),
+                    String("                                                                                                   "),
+                ]),
+                "tile_set": String("tiles/skin_soot.etileset"),
+            },
+        ),
+        (
+            name: "StartGate",
+            parent: ".",
+            instance: "scenes/parts/gate_start.escene",
+            properties: {
+                "position": Vec2(54.0, 138.0),
+            },
+        ),
+        (
+            name: "FinishGate",
+            parent: ".",
+            instance: "scenes/parts/gate_finish.escene",
+            properties: {
+                "position": Vec2(1146.0, 138.0),
+            },
+        ),
+        (
+            name: "Motes",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Mote1",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(60.038452, 139.90314),
+            },
+        ),
+        (
+            name: "Mote2",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(84.03845, 139.90314),
+            },
+        ),
+        (
+            name: "Mote3",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(137.94165, 118.12073),
+            },
+        ),
+        (
+            name: "Mote4",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(174.09015, 128.05176),
+            },
+        ),
+        (
+            name: "Mote5",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(210.19373, 128.05176),
+            },
+        ),
+        (
+            name: "Mote6",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(233.98676, 128.15521),
+            },
+        ),
+        (
+            name: "Mote7",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(275.83142, 109.954956),
+            },
+        ),
+        (
+            name: "Mote8",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(317.92834, 128.05176),
+            },
+        ),
+        (
+            name: "Mote9",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(365.88318, 105.862),
+            },
+        ),
+        (
+            name: "Mote10",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(407.93494, 128.20697),
+            },
+        ),
+        (
+            name: "Mote11",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(432.03845, 112.06897),
+            },
+        ),
+        (
+            name: "Mote12",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(474.0902, 100.16589),
+            },
+        ),
+        (
+            name: "Mote13",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(528.14197, 140.0517),
+            },
+        ),
+        (
+            name: "Mote14",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(564.2455, 140.0517),
+            },
+        ),
+        (
+            name: "Mote15",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(599.99316, 140.00659),
+            },
+        ),
+        (
+            name: "Mote16",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(689.95483, 128.05176),
+            },
+        ),
+        (
+            name: "Mote17",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(732.1553, 112.01721),
+            },
+        ),
+        (
+            name: "Mote18",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(779.9033, 128.11017),
+            },
+        ),
+        (
+            name: "Mote19",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(815.9481, 128.05176),
+            },
+        ),
+        (
+            name: "Mote20",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(852.0514, 128.20697),
+            },
+        ),
+        (
+            name: "Mote21",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(918.0134, 109.896545),
+            },
+        ),
+        (
+            name: "Mote22",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(989.96826, 139.98862),
+            },
+        ),
+        (
+            name: "Mote23",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(1050.1168, 117.86194),
+            },
+        ),
+        (
+            name: "Mote24",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(1097.8647, 140.0517),
+            },
+        ),
+        (
+            name: "Mote25",
+            parent: "Motes",
+            instance: "scenes/mote.escene",
+            properties: {
+                "position": Vec2(1121.9098, 140.0517),
+            },
+        ),
+        (
+            name: "Hazards",
+            class: "Node2D",
+            parent: ".",
+        ),
+        (
+            name: "Soot",
+            parent: "Hazards",
+            instance: "scenes/parts/soot.escene",
+            properties: {
+                "position": Vec2(365.91492, 147.89648),
+                "width": Int(34),
+            },
+        ),
+        (
+            name: "Soot2",
+            parent: "Hazards",
+            instance: "scenes/parts/soot.escene",
+            properties: {
+                "position": Vec2(1050.0165, 160.0),
+            },
+        ),
+        (
+            name: "Relic",
+            parent: ".",
+            instance: "scenes/parts/relic.escene",
+            properties: {
+                "position": Vec2(444.16028, 96.023926),
+            },
+        ),
+        (
+            name: "Glows",
+            class: "Node2D",
+            parent: ".",
+            script: "scripts/swarm.luau",
+        ),
+        (
+            name: "Exit",
+            parent: ".",
+            instance: "scenes/parts/exit.escene",
+            properties: {
+                "position": Vec2(24.0, 142.0),
+            },
+        ),
+        (
+            name: "Spark",
+            parent: ".",
+            instance: "scenes/parts/spark.escene",
+            properties: {
+                "fall_y": Int(200),
+                "position": Vec2(24.0, 149.0),
+            },
+        ),
+        (
+            name: "Fx",
+            class: "Node2D",
+            parent: ".",
+            properties: {
+                "z": Float(-1.0),
+            },
+        ),
+        (
+            name: "View",
+            class: "Camera2D",
+            parent: ".",
+            properties: {
+                "current": Bool(true),
+                "follow": String("../Spark"),
+                "limit_max": Vec2(1236.0, 180.0),
+                "limit_min": Vec2(0.0, 0.0),
+                "limits": Bool(true),
+            },
+        ),
+        (
+            name: "Hud",
+            parent: ".",
+            instance: "scenes/parts/hud.escene",
+            properties: {
+                "height": Int(180),
+                "width": Int(1236),
+            },
+        ),
+        (
+            name: "Tick",
+            class: "Timer",
+            parent: ".",
+            properties: {
+                "autostart": Bool(true),
+                "wait_time": Float(1.0),
+            },
+        ),
+        (
+            name: "Music",
+            class: "MusicPlayer",
+            parent: ".",
+            properties: {
+                "autoplay": Bool(true),
+                "fade_in": Float(1.5),
+                "stream": String("sfx/hearth.ogg"),
+                "volume": Float(0.45),
+            },
+        ),
+    ],
+)

@@ -1,0 +1,13 @@
+// The hearth's doors (art/door.png, 32 x 44), drawn by tools/make_art.py.
+(
+    texture: "art/door.png",
+    filter: Nearest,
+    frame_size: (32.0, 44.0),
+    columns: 5,
+    spacing: 2.0,
+    margin: 1.0,
+    clips: [
+        (name: "shut", frames: [0], fps: 1.0),
+        (name: "open", frames: [1, 2, 3, 4], fps: 6.0),
+    ],
+)

@@ -3,13 +3,12 @@
 Every change to the engine's design gets an ADR (architecture decision
 record): the context, the decision, the alternatives I turned down, and the
 consequences. Comments in the code cite them by number ("ADR-052"). This
-page is the digest: one paragraph per decision, as built in Ember 0.2.
+page is the digest: one paragraph per decision, as built in Ember 0.3.
 
 Status words: **accepted** (built as described), **amended** (built, then
 changed by a later ADR), **superseded** (replaced), **not built** (agreed,
 not implemented yet), **proposed** (planned for v0.3, not settled).
-Numbers 044 and 064–066 are not listed: one was never needed, the others
-belong to v0.3 work that has not started.
+Number 044 is not listed: it was never needed.
 
 ## Foundations
 
@@ -39,7 +38,7 @@ A signal is a plain Rust type; its type is its identity. Handlers receive
 `&T`, so a mistyped signal is a compile error, not a silent no-op.
 
 ### ADR-005
-**Rust only, no scripting language** · accepted for 0.2; ADR-068 proposes Lua.
+**Rust only, no scripting language** · superseded by ADR-068 (Luau scripts) in 0.3.
 Games are written in Rust. Scripting was left out until the node model was
 settled.
 
@@ -103,6 +102,54 @@ No ECS and no event bus. Nodes own state and behaviour; a parent calls its
 children, a child emits signals; groups and typed queries find nodes;
 structural changes are deferred; many small things (bullets, tiles) are one
 node owning a `Vec` of plain data.
+
+### ADR-064
+**Transform hierarchy** · accepted.
+A node's `position`, `rotation` and `scale` are relative to its parent;
+moving a parent moves its children. `Node2D` is the plain moved node, and
+`#[transform]` on a `Transform2D` field gives any derived node one. The
+renderer keeps a transform stack: a move plus a uniform scale folds into
+the camera (pixel-identical to before), anything else uses a model
+matrix. World positions are computed on demand
+(`NodeTree::global_transform`). UI stays in screen space.
+
+### ADR-065
+**`ember-stdlib` removed** · accepted, supersedes ADR-046.
+Its bricks moved to the layers that own them: `clock`, `grid`, `config` to
+`ember-core`; `text` and `centered_rect` to `ember-ui`; `storage` and
+`persistence` to `ember-assets`; `tween`, `fx` and `music` to
+`ember-scene`; `collider` to `ember-servers`. There is no shim.
+
+### ADR-066
+**One collision path** · accepted, amends ADR-028.
+`ember_servers::physics` has one local `Shape` (a box from its half size,
+a circle from its radius, placed by a centre) and one narrow phase
+(`contact`, `overlaps`). `LinearPhysics` answers its queries with the same
+tests, so a query and a direct `collides` always agree. Boxes must
+overlap strictly; a circle touching anything counts.
+
+### ADR-067
+**A game is a project folder, run by `ember-player`** · accepted.
+`game.eproject` (RON) names the game, its window, its first scene, its
+action map and its icon; paths are relative to the folder. `ember-player
+<folder>` plays any project with the built-in node classes, so a game made
+in the editor ships without a compiler. On the web the player fetches
+`project.files`, the list of the project's files, and then the files
+themselves. A Rust game can own a project too, through
+`ember::run_project` or `ember::ProjectRun`, adding its own classes; a
+binary it ships embeds the project's files, since it cannot read the
+folder it was built from.
+
+### ADR-068
+**Luau scripts attached to nodes** · accepted.
+Behaviour that is not built in becomes a Luau script on a node, with the
+same lifecycle and the same "call down, signal up" rules as Rust nodes.
+A spike measured the candidates natively and in the browser: C Lua
+through `mlua` (Lua 5.4 and Luau), a pure-Rust Luau, Rune and Rhai. All
+that ran on the web did 1,000 callbacks in under 1.5 ms of a frame. I
+chose `mlua` with Luau for its optional types and built-in sandbox; on the
+web it builds with the WASI SDK and a small JS shim. The VM lives in
+`ember-script`, the only crate allowed to depend on `mlua`.
 
 ## Nodes, signals and the tree
 
@@ -226,7 +273,7 @@ colour or an atlas cell.
 ### ADR-057
 **`AnimatedSprite`, `SpriteFrames` and `Tween`** · accepted.
 A `.esprites` file describes a sprite sheet and its named clips;
-`AnimatedSprite` plays them. `Tween<T>` (in `ember-stdlib`) animates any
+`AnimatedSprite` plays them. `Tween<T>` (in `ember-scene`) animates any
 interpolable value with easing curves and repeat modes.
 
 ### ADR-060
@@ -264,7 +311,7 @@ The web backend loads fonts and sounds from bytes like native does; a
 sound decodes in the background (see ADR-043).
 
 ### ADR-028
-**`LinearPhysics`** · accepted.
+**`LinearPhysics`** · accepted, amended by ADR-066.
 A simple physics server (rectangles and circles, overlap queries,
 raycasts, collision masks) lives in `ember-servers` and is part of every
 `SceneLoop`.
@@ -378,32 +425,95 @@ registry. There is no `Plugin` trait yet.
 The first shared effects module (particles, floating text, flashes).
 
 ### ADR-046
-**`ember-stdlib` may use the servers; `fx`** · accepted.
+**`ember-stdlib` may use the servers; `fx`** · superseded by ADR-065.
 `ember-stdlib` may depend on `ember-servers`, so its effects (`fx`:
 particles, floating text, shockwaves, flashes, screen shake) draw through
 the `RenderingServer`.
 
 ### ADR-058
 **Cross-platform storage and a shared web build** · accepted.
-`ember_stdlib::storage::Storage` saves small RON values: a file per key
+`ember_assets::storage::Storage` saves small RON values: a file per key
 natively, `localStorage` on the web, through a small miniquad plugin
 (`ember_storage.js`). `scripts/build-web.sh` builds any game for the
 browser. See [web-build.md](web-build.md).
 
-## Proposed for v0.3
-
-### ADR-067
-**A game is a project folder, run by `ember-player`** · proposed.
-A game becomes a folder (`game.eproject`, scenes, scripts, assets) that one
-prebuilt player runs, natively and on the web, with no compiler needed to
-ship it.
-
-### ADR-068
-**Lua scripts attached to nodes** · proposed.
-Behaviour that is not built in becomes a Lua script on a node, with the
-same lifecycle and the same "call down, signal up" rules as Rust nodes.
+## 0.3: making a whole game in the editor
 
 ### ADR-069
-**A built-in 2D node library** · proposed.
-Sprites, shapes, labels, cameras, timers, audio players, physics bodies
-and areas as ready-made nodes, usable from the editor, Rust and Lua.
+**A built-in 2D node library** · accepted.
+Sprites, shapes, labels, cameras, timers, audio players, tweens, paths and
+particles as ready-made nodes, usable from the editor, Rust and Luau.
+
+### ADR-070
+**Physics nodes** · accepted.
+`Area2D`, `StaticBody2D` and `KinematicBody2D` with `CollisionShape2D`
+children. The tree registers their shapes with the `PhysicsServer`;
+`move_and_slide` moves a body in small steps so it does not tunnel.
+
+### ADR-071
+**The editor opens games, not scenes** · accepted.
+With no argument it shows a start screen; with a folder, that game.
+
+### ADR-072
+**The Project tab edits files by path** · accepted.
+A rename updates every path that names the file; a delete goes to the
+trash.
+
+### ADR-073
+**Gizmos and selection edits are gestures** · accepted.
+A drag changes properties live and becomes one undo step when it ends.
+
+### ADR-074
+**The inspector edits scripts, groups and signals** · accepted.
+A script's exports are read without running the game.
+
+### ADR-075
+**Scripts are edited in a Script tab** · accepted.
+Built on a `TextEdit` widget that games can use too.
+
+### ADR-076
+**Project Settings keeps your comments** · accepted.
+`game.eproject` and `actions.ron` are edited in place, field by field.
+
+### ADR-077
+**Play runs scripts; export copies prebuilt players** · accepted.
+Exporting a game needs no compiler.
+
+### ADR-078
+**The sprite sheet editor writes `.esprites` in place** · accepted.
+
+### ADR-079
+**Autotile is a rule on the tile set** · accepted.
+One tile for each case of the four neighbours; the terrain brush applies
+it.
+
+### ADR-080
+**Scripts save through `storage`** · accepted.
+Values are kept as RON: files natively, `localStorage` on the web.
+
+### ADR-081
+**Particles draw as one batch of circles** · accepted.
+
+### ADR-082
+**The tree draws by `z`; pause and time scale** · accepted.
+A child's `z` counts from its parent's, so a background layer's pictures
+stay in the background.
+
+### ADR-083
+**Hot reload while playing** · accepted.
+A changed script is swapped into the running game, which keeps its state.
+The Luau reference is generated, and a test fails when it is stale.
+
+### ADR-084
+**UI in scenes, and `CanvasLayer`** · accepted.
+Controls load from scene files. A canvas layer draws in screen space.
+
+### ADR-085
+**Import settings live in `import.ron`** · accepted.
+Only what differs from the default is written.
+
+### ADR-086
+**An instance sets its nested script's exports** · accepted.
+
+### ADR-087
+**Image regions; a saved `z` is relative to the class** · accepted.

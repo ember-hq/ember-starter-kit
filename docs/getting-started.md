@@ -15,11 +15,46 @@ From a fresh clone to a game of your own.
   [binaryen](https://github.com/WebAssembly/binaryen) is optional; it makes
   the `.wasm` file smaller.
 
-## 2. Play Moon Gate
+## 2. Make a game in the editor
 
 ```sh
 git clone https://github.com/ember-hq/ember-starter-kit
 cd ember-starter-kit
+make start
+```
+
+1. Choose **New Game…**, give it a name and a place on your disk, and pick
+   the **Platformer** template. The editor makes the folder and opens it.
+2. Press **F5** to play: arrows run, Space jumps. **F5** again stops.
+3. Select the `Player` node. The inspector shows its script and the
+   script's `export` values; change `jump` and play again.
+4. Open `scripts/player.luau` from the **Project** tab. Save while the game
+   is playing and the running game takes the new code.
+5. **File > Project Settings…** holds the name, the window and the keys.
+
+The game is a plain folder. Play it without the editor:
+
+```sh
+make player PROJECT=/path/to/my-game
+```
+
+[The Luau API](../crates/ember-script/API.md) lists what scripts can call,
+and [editor.md](editor.md) goes through the rest of the editor, with export.
+
+## 3. Play the two games
+
+```sh
+make afterglow
+```
+
+Afterglow is a project folder like the one you just made, only bigger.
+`make edit-afterglow` opens it in the editor. F1 opens its dev panel and B,
+in the hearth, its bench; see
+[its README](../games/afterglow/README.md).
+
+Moon Gate is written in Rust:
+
+```sh
 cargo run -p moon-gate
 ```
 
@@ -34,7 +69,7 @@ make example    # hello_scene: a square you move with the arrows
 make ui-demo    # buttons, labels, containers
 ```
 
-## 3. Edit a level
+## 4. Edit a Moon Gate level
 
 ```sh
 make edit
@@ -59,7 +94,7 @@ moves, so after a change to a board, `cargo test -p moon-gate` tells you
 whether the par still holds. The editor is described in
 [editor.md](editor.md).
 
-## 4. Run the checks
+## 5. Run the checks
 
 ```sh
 make ci         # rustfmt check, clippy with warnings as errors, the gates, every test
@@ -69,7 +104,10 @@ make test-game  # Moon Gate's tests only
 Everything runs headless: the games and the editor are tested on mock
 servers, with no window.
 
-## 5. Start a game of your own
+## 6. Start a game in Rust
+
+Write nodes in Rust when you want the compiler's checks, or a game whose
+logic is not a script. It uses the same tree, scenes and editor.
 
 Every folder in `games/` is part of the workspace. Make one:
 
@@ -150,11 +188,12 @@ From there, Moon Gate shows the next steps, file by file:
 
 | You want | Look at |
 |---|---|
+| The window, the first scene and the input, in one file | `games/moon-gate/game.eproject`, run by `scene::run()` |
 | Keys, swipes and gamepad through named actions | `games/moon-gate/actions.ron`, `scene::action_map()` |
 | Levels as `.escene` files | `games/moon-gate/scenes/`, `scene::classes()` |
-| A fixed canvas that scales to any window | `SceneLoop::with_virtual_resolution` in `scene::run()` |
+| A fixed canvas that scales to any window | `virtual_resolution` in `game.eproject` |
 | Menus and scene changes | `src/menu.rs`, `ctx.change_scene_with` |
-| Saved progress | `src/progress.rs`: a persistent node and `ember::stdlib::storage` |
+| Saved progress | `src/progress.rs`: a persistent node and `ember::assets::storage` |
 | Tweens and animation | `src/anim.rs` |
 | Sounds made in code | `src/sound.rs` |
 | Tests on mock servers | `games/moon-gate/tests/scene.rs` |
@@ -171,7 +210,7 @@ this repository with `git`, pinned to a release:
 
 ```toml
 [dependencies]
-ember = { git = "https://github.com/ember-hq/ember-starter-kit", tag = "v0.2.1" }
+ember = { git = "https://github.com/ember-hq/ember-starter-kit", tag = "v0.3.0" }
 ```
 
 Expect API changes between minor versions before 1.0; the

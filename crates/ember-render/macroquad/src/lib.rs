@@ -16,6 +16,7 @@
 //! macroquad::window::next_frame().await;
 //! ```
 
+mod batch;
 mod convert;
 mod input;
 mod renderer;
@@ -24,7 +25,10 @@ mod run;
 pub use ember_servers as servers;
 pub use input::poll_input;
 pub use renderer::MacroquadRenderer;
-pub use run::{WindowConfig, WindowIcon, run, run_window, run_window_with};
+pub use run::{
+    FetchStep, Fetched, WindowConfig, WindowIcon, run, run_window, run_window_fetching,
+    run_window_with,
+};
 
 // Re-export macroquad, the only path to it outside the two backend
 // crates. No game imports it (checked by `make macroquad`).

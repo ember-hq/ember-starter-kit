@@ -7,11 +7,12 @@
 //! time and draws the current frame; without a texture it draws a plain
 //! colour rectangle per clip (procedural art, tests), as `TileMap` does.
 
+use crate::library::FilterWire;
 use crate::{DrawContext, Node, NodeContext, NodeId, NodeName, PropertyHint, SceneError};
-use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer};
-use ember_core::math::Rect;
-use ember_core::{Color, Object, Variant};
-use ember_servers::{RenderingServer, TextureId};
+use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
+use ember_core::math::{Rect, Transform2D};
+use ember_core::{Color, Object, Variant, VariantValue};
+use ember_servers::{RenderingServer, TextureFilter, TextureId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -81,6 +82,8 @@ pub struct SpriteFrames {
     pub spacing: f32,
     pub margin: f32,
     pub clips: Vec<SpriteClip>,
+    /// How the sheet is sampled when scaled; `Nearest` for pixel art.
+    pub filter: TextureFilter,
     /// The loaded sheet: set by [`Self::load_texture`] or
     /// [`Self::with_texture_id`]. Never saved.
     pub texture_id: Option<TextureId>,
@@ -95,6 +98,7 @@ impl Default for SpriteFrames {
             spacing: 0.0,
             margin: 0.0,
             clips: Vec::new(),
+            filter: TextureFilter::Linear,
             texture_id: None,
         }
     }
@@ -139,6 +143,8 @@ struct ClipWire {
 struct SpriteFramesWire {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     texture: String,
+    #[serde(default, skip_serializing_if = "FilterWire::is_linear")]
+    filter: FilterWire,
     frame_size: (f32, f32),
     #[serde(default = "one", skip_serializing_if = "is_one")]
     columns: u32,
@@ -233,6 +239,7 @@ impl SpriteFrames {
             ron::from_str(text).map_err(|e| SceneError::Parse(e.to_string()))?;
         let set = Self {
             texture: w.texture,
+            filter: w.filter.into(),
             frame_size: Vec2::new(w.frame_size.0, w.frame_size.1),
             columns: w.columns,
             spacing: w.spacing,
@@ -257,6 +264,7 @@ impl SpriteFrames {
     pub fn to_ron(&self) -> String {
         let w = SpriteFramesWire {
             texture: self.texture.clone(),
+            filter: self.filter.into(),
             frame_size: (self.frame_size.x, self.frame_size.y),
             columns: self.columns,
             spacing: self.spacing,
@@ -285,7 +293,11 @@ impl SpriteFrames {
         rendering: &mut dyn RenderingServer,
     ) -> Result<(), AssetError> {
         if !self.texture.is_empty() {
-            self.texture_id = Some(assets.texture(&self.texture, rendering)?.get().id);
+            let id = assets.texture(&self.texture, rendering)?.get().id;
+            if self.filter == TextureFilter::Nearest {
+                rendering.set_texture_filter(id, self.filter);
+            }
+            self.texture_id = Some(id);
         }
         Ok(())
     }
@@ -314,17 +326,24 @@ pub struct AnimationFinished {
 }
 
 /// Plays clips of a [`SpriteFrames`]. Draws the current frame with its
-/// top-left at `position`, `frame_size × scale` big.
+/// top-left at its local origin, `frame_size` big, through its
+/// `transform` (ADR-064): `position` places the top-left in the parent's
+/// space, `scale` and `rotation` turn and size it, and children follow.
 ///
-/// Saved properties: `position`, `scale`, `frames` (the set's asset
+/// Saved properties: `position`, `rotation`, `scale`, `frames` (the set's asset
 /// path), `clip`, `frame`, `playing`, `speed_scale`, `flip_h`, `flip_v`,
-/// `tint`, plus `visible` and `z` as the scene entry's own fields.
+/// `tint`, `centered`, `offset`, plus `visible` and `z` as the scene
+/// entry's own fields.
+///
+/// `centered: true` puts the frame's centre on the origin, so `scale`,
+/// `rotation` and flips turn it about its middle (v0.3 U3); the default,
+/// `false`, keeps the top-left there, as before. `offset` moves the frame
+/// from that point.
 /// `playing: true` in a scene starts the clip on load (autoplay).
 #[derive(Debug, Clone)]
 pub struct AnimatedSprite {
     name: String,
-    pub position: Vec2,
-    pub scale: Vec2,
+    pub transform: Transform2D,
     /// Asset path of the frames, saved with the scene; the loaded set is
     /// given with [`Self::set_frames`].
     pub frames_path: String,
@@ -334,9 +353,15 @@ pub struct AnimatedSprite {
     pub flip_v: bool,
     /// Multiplies the sprite (or the fallback rectangle's colour).
     pub tint: Color,
+    /// The frame's centre on the origin, not its top-left (U3).
+    pub centered: bool,
+    /// Moves the frame from the origin (or from centred).
+    pub offset: Vec2,
     pub z: f32,
     pub visible: bool,
     frames: Option<Arc<SpriteFrames>>,
+    /// Keeps the sheet loaded in `ready` cached.
+    texture_handle: Option<Handle<Texture>>,
     clip: String,
     frame: usize,
     /// Seconds the current frame has been shown.
@@ -349,16 +374,18 @@ impl Default for AnimatedSprite {
     fn default() -> Self {
         Self {
             name: "AnimatedSprite".into(),
-            position: Vec2::ZERO,
-            scale: Vec2::ONE,
+            transform: Transform2D::IDENTITY,
             frames_path: String::new(),
             speed_scale: 1.0,
             flip_h: false,
             flip_v: false,
             tint: Color::WHITE,
+            centered: false,
+            offset: Vec2::ZERO,
             z: 0.0,
             visible: true,
             frames: None,
+            texture_handle: None,
             clip: String::new(),
             frame: 0,
             frame_time: 0.0,
@@ -380,7 +407,7 @@ impl AnimatedSprite {
     }
 
     pub fn at(mut self, position: Vec2) -> Self {
-        self.position = position;
+        self.transform.position = position;
         self
     }
 
@@ -537,11 +564,24 @@ impl AnimatedSprite {
         }
     }
 
-    /// The drawn rectangle: top-left `position`, `frame_size × scale`
-    /// (`None` without a set).
+    /// The drawn rectangle in the parent's space: top-left `position`,
+    /// `frame_size × scale` (`None` without a set). Exact while the
+    /// sprite is not rotated; its own space is [`Self::local_rect`].
     pub fn rect(&self) -> Option<Rect> {
-        let size = self.frames.as_deref()?.frame_size * self.scale;
-        Some(Rect::new(self.position.x, self.position.y, size.x, size.y))
+        let size = self.frames.as_deref()?.frame_size * self.transform.scale;
+        let p = self.transform.position;
+        Some(Rect::new(p.x, p.y, size.x, size.y))
+    }
+
+    /// The drawn rectangle in the sprite's own space: `(0, 0)` to
+    /// `frame_size` (`None` without a set).
+    pub fn local_rect(&self) -> Option<Rect> {
+        let size = self.frames.as_deref()?.frame_size;
+        let mut corner = self.offset;
+        if self.centered {
+            corner -= size / 2.0;
+        }
+        Some(Rect::new(corner.x, corner.y, size.x, size.y))
     }
 }
 
@@ -559,6 +599,7 @@ impl Object for AnimatedSprite {
 
 const PROPERTIES: &[&str] = &[
     "position",
+    "rotation",
     "scale",
     "frames",
     "clip",
@@ -568,6 +609,8 @@ const PROPERTIES: &[&str] = &[
     "flip_h",
     "flip_v",
     "tint",
+    "centered",
+    "offset",
     "visible",
     "z",
 ];
@@ -587,8 +630,9 @@ impl NodeName for AnimatedSprite {
 
     fn get_property(&self, key: &str) -> Option<Variant> {
         Some(match key {
-            "position" => Variant::Vec2(self.position),
-            "scale" => Variant::Vec2(self.scale),
+            "position" => Variant::Vec2(self.transform.position),
+            "rotation" => self.transform.rotation.to_variant(),
+            "scale" => Variant::Vec2(self.transform.scale),
             "frames" => Variant::String(self.frames_path.clone()),
             "clip" => Variant::String(self.clip.clone()),
             "frame" => Variant::Int(self.frame as i64),
@@ -597,6 +641,8 @@ impl NodeName for AnimatedSprite {
             "flip_h" => Variant::Bool(self.flip_h),
             "flip_v" => Variant::Bool(self.flip_v),
             "tint" => Variant::Color(self.tint),
+            "centered" => Variant::Bool(self.centered),
+            "offset" => Variant::Vec2(self.offset),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -607,8 +653,11 @@ impl NodeName for AnimatedSprite {
     /// it does not start it: `playing` does. Any order loads the same.
     fn set_property(&mut self, key: &str, value: &Variant) -> bool {
         match (key, value) {
-            ("position", Variant::Vec2(v)) => self.position = *v,
-            ("scale", Variant::Vec2(v)) => self.scale = *v,
+            ("position", Variant::Vec2(v)) => self.transform.position = *v,
+            ("rotation", v) if v.as_f64().is_some() => {
+                self.transform.rotation = v.as_f64().unwrap_or_default() as f32
+            }
+            ("scale", Variant::Vec2(v)) => self.transform.scale = *v,
             ("frames", Variant::String(s)) => self.frames_path = s.clone(),
             ("clip", Variant::String(s)) => {
                 if self.clip != *s {
@@ -628,6 +677,8 @@ impl NodeName for AnimatedSprite {
             ("flip_h", Variant::Bool(b)) => self.flip_h = *b,
             ("flip_v", Variant::Bool(b)) => self.flip_v = *b,
             ("tint", Variant::Color(c)) => self.tint = *c,
+            ("centered", Variant::Bool(b)) => self.centered = *b,
+            ("offset", Variant::Vec2(v)) => self.offset = *v,
             ("visible", Variant::Bool(b)) => self.visible = *b,
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,
@@ -639,15 +690,42 @@ impl NodeName for AnimatedSprite {
     fn property_hint(&self, _key: &str) -> PropertyHint {
         PropertyHint::None
     }
+
+    fn transform(&self) -> Option<&Transform2D> {
+        Some(&self.transform)
+    }
+
+    fn transform_mut(&mut self) -> Option<&mut Transform2D> {
+        Some(&mut self.transform)
+    }
 }
 
 impl Node for AnimatedSprite {
+    fn local_bounds(&self) -> Option<Rect> {
+        self.local_rect()
+    }
+
     fn z(&self) -> f32 {
         self.z
     }
 
     fn visible(&self) -> bool {
         self.visible
+    }
+
+    /// Load the set's sheet through the loop's `AssetServer` if it names
+    /// one that is not loaded (ADR-069).
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        let Some(set) = &self.frames else { return };
+        if set.texture_id.is_some() || set.texture.is_empty() {
+            return;
+        }
+        let path = set.texture.clone();
+        if let Some(handle) = crate::library::load_texture(ctx, &self.name, &path, set.filter) {
+            let id = handle.get().id;
+            Arc::make_mut(self.frames.as_mut().expect("checked above")).texture_id = Some(id);
+            self.texture_handle = Some(handle);
+        }
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
@@ -667,7 +745,8 @@ impl Node for AnimatedSprite {
     /// when the set has a texture, else `draw_rect` in the clip's colour
     /// times `tint`. Nothing without a set or a known clip.
     fn draw(&self, ctx: &mut DrawContext) {
-        let (Some(set), Some(frame), Some(dst)) = (self.frames(), self.sheet_frame(), self.rect())
+        let (Some(set), Some(frame), Some(dst)) =
+            (self.frames(), self.sheet_frame(), self.local_rect())
         else {
             return;
         };

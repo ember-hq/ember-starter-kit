@@ -1,6 +1,7 @@
 //! `AssetServer`: cached, type-checked, UID-aware loading (ADR-026) with
 //! change-polling hot reload (ADR-038).
 
+use crate::project::{DirSource, ProjectSource};
 use crate::{
     Asset, AssetError, AssetId, AssetLoadContext, AudioClip, Font, Handle, Texture, Uid,
     UidRegistry,
@@ -70,7 +71,10 @@ struct State {
 }
 
 pub struct AssetServer {
+    /// The folder, for a server made with [`AssetServer::new`]; empty
+    /// for one over another source.
     root: PathBuf,
+    source: Box<dyn ProjectSource>,
     state: Mutex<State>,
 }
 
@@ -81,7 +85,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// Rejects absolute paths and `.` / `..`; returns the `/`-joined key.
-fn normalize(path: &str) -> Result<String, AssetError> {
+pub(crate) fn normalize(path: &str) -> Result<String, AssetError> {
     let mut parts = Vec::new();
     for c in Path::new(path).components() {
         match c {
@@ -99,9 +103,23 @@ impl AssetServer {
     /// `root` is the asset directory; `uid_registry.ron` lives in it.
     pub fn new(root: impl Into<PathBuf>) -> Result<Self, AssetError> {
         let root = root.into();
-        let registry = UidRegistry::load(&root.join(REGISTRY_FILE))?;
+        let mut server = Self::from_source(DirSource::new(&root))?;
+        server.root = root;
+        Ok(server)
+    }
+
+    /// A server reading through `source` (a project held in memory on
+    /// the web, ADR-067). `uid_registry.ron` is read from it if there.
+    pub fn from_source(source: impl ProjectSource + 'static) -> Result<Self, AssetError> {
+        let registry = match source.read_text(REGISTRY_FILE) {
+            Ok(text) => UidRegistry::from_ron(&text)
+                .map_err(|e| AssetError::Parse(format!("{REGISTRY_FILE}: {e}")))?,
+            Err(AssetError::NotFound(_)) => UidRegistry::default(),
+            Err(e) => return Err(e),
+        };
         Ok(Self {
-            root,
+            root: PathBuf::new(),
+            source: Box::new(source),
             state: Mutex::new(State {
                 registry,
                 cache: HashMap::new(),
@@ -119,14 +137,11 @@ impl AssetServer {
     }
 
     fn read(&self, key: &str) -> Result<Vec<u8>, AssetError> {
-        std::fs::read(self.root.join(key)).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => AssetError::NotFound(key.to_string()),
-            _ => AssetError::Io(format!("{key}: {e}")),
-        })
+        self.source.read(key)
     }
 
     fn modified(&self, key: &str) -> Option<SystemTime> {
-        std::fs::metadata(self.root.join(key)).ok()?.modified().ok()
+        self.source.modified(key)
     }
 
     fn check_extension<T: Asset>(key: &str) -> Result<(), AssetError> {
@@ -274,7 +289,8 @@ impl AssetServer {
         };
         let value = T::load(&bytes, &mut ctx)?;
         if !known {
-            state.registry.save(&self.root.join(REGISTRY_FILE))?;
+            self.source
+                .write(REGISTRY_FILE, state.registry.to_ron().as_bytes())?;
         }
         let arc = Arc::new(RwLock::new(value));
         let id = AssetId::new(state.next_id);

@@ -7,11 +7,12 @@
 //! symbol draws: a cell of an atlas texture, tinted, or a plain colour
 //! when there is no texture (procedural art, tests).
 
-use crate::{DrawContext, Node, NodeName, PropertyHint, SceneError};
-use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer};
-use ember_core::math::Rect;
-use ember_core::{Color, Object, Variant};
-use ember_servers::{RenderingServer, TextureId};
+use crate::library::FilterWire;
+use crate::{DrawContext, Node, NodeContext, NodeName, PropertyHint, SceneError};
+use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
+use ember_core::math::{Rect, Transform2D};
+use ember_core::{Color, Object, Variant, VariantValue};
+use ember_servers::{RenderingServer, TextureFilter, TextureId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -32,6 +33,10 @@ pub struct Tile {
     pub atlas: Option<(u32, u32)>,
     /// Sprite tint, or the fill colour without an atlas cell or texture.
     pub color: Color,
+    /// Bodies stop against it when its map has a `collision_layer`
+    /// (ADR-070). On by default; turn it off for decoration (grass,
+    /// background).
+    pub collides: bool,
 }
 
 impl Tile {
@@ -42,6 +47,7 @@ impl Tile {
             name: name.into(),
             atlas: None,
             color,
+            collides: true,
         }
     }
 
@@ -52,7 +58,68 @@ impl Tile {
             name: name.into(),
             atlas: Some((col, row)),
             color: Color::WHITE,
+            collides: true,
         }
+    }
+}
+
+/// Which tile a terrain cell takes from its neighbours (ADR-079): the
+/// 4-neighbour rule. A map cell is *terrain* when its symbol is one of
+/// `edges` or a variant. Its *mask* says which of its four neighbours
+/// are terrain too: up 1, right 2, down 4, left 8 (cells past the map
+/// are not). `edges[mask]` is its tile, unless a variant of that tile
+/// takes the cell.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Autotile {
+    /// One symbol per mask, 0 to 15.
+    pub edges: [char; 16],
+    /// `(base, variant, per_mille)`: on about `per_mille` of 1000 cells
+    /// that would take `base`, `variant` instead (fills, cracks, moss).
+    /// A cell's choice comes from a hash of its position, so it is the
+    /// same every time; variants of one base share the 1000 in order.
+    pub variants: Vec<(char, char, u32)>,
+}
+
+impl Autotile {
+    /// `edges` from a 16-character string.
+    pub fn new(edges: &str) -> Option<Self> {
+        let chars: Vec<char> = edges.chars().collect();
+        Some(Self {
+            edges: chars.try_into().ok()?,
+            variants: Vec::new(),
+        })
+    }
+
+    pub fn with_variant(mut self, base: char, variant: char, per_mille: u32) -> Self {
+        self.variants.push((base, variant, per_mille));
+        self
+    }
+
+    /// `symbol` is one of the terrain's tiles.
+    pub fn contains(&self, symbol: char) -> bool {
+        self.edges.contains(&symbol) || self.variants.iter().any(|v| v.1 == symbol)
+    }
+
+    /// A cell's stable number in `0..1000`.
+    pub fn hash(col: usize, row: usize) -> u32 {
+        (((col as u64).wrapping_mul(73_856_093) ^ (row as u64).wrapping_mul(19_349_663)) % 1000)
+            as u32
+    }
+
+    /// The tile for a terrain cell at `(col, row)` with `mask`.
+    pub fn pick(&self, mask: u8, col: usize, row: usize) -> char {
+        let base = self.edges[(mask & 15) as usize];
+        let h = Self::hash(col, row);
+        let mut upto = 0;
+        for &(b, variant, share) in &self.variants {
+            if b == base {
+                upto += share;
+                if h < upto {
+                    return variant;
+                }
+            }
+        }
+        base
     }
 }
 
@@ -67,6 +134,10 @@ pub struct TileSet {
     pub spacing: f32,
     pub margin: f32,
     pub tiles: Vec<Tile>,
+    /// How the atlas is sampled when scaled; `Nearest` for pixel art.
+    pub filter: TextureFilter,
+    /// How painted terrain picks its tiles (ADR-079), if it does.
+    pub autotile: Option<Autotile>,
     /// The loaded atlas: set by [`Self::load_texture`] or
     /// [`Self::with_texture_id`]. Never saved.
     pub texture_id: Option<TextureId>,
@@ -93,18 +164,39 @@ struct TileWire {
     atlas: Option<(u32, u32)>,
     #[serde(default = "white", skip_serializing_if = "is_white")]
     color: (f32, f32, f32, f32),
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    collides: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(b: &bool) -> bool {
+    *b
+}
+
+#[derive(Serialize, Deserialize)]
+struct AutotileWire {
+    edges: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    variants: Vec<(char, char, u32)>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct TileSetWire {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     texture: String,
+    #[serde(default, skip_serializing_if = "FilterWire::is_linear")]
+    filter: FilterWire,
     #[serde(default)]
     tile_size: (f32, f32),
     #[serde(default, skip_serializing_if = "is_zero")]
     spacing: f32,
     #[serde(default, skip_serializing_if = "is_zero")]
     margin: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    autotile: Option<AutotileWire>,
     tiles: Vec<TileWire>,
 }
 
@@ -162,6 +254,39 @@ impl TileSet {
                 )));
             }
         }
+        if let Some(a) = &self.autotile {
+            let known = |s: char| self.tile(s).is_some();
+            if let Some(s) = a.edges.iter().find(|s| !known(**s)) {
+                return Err(SceneError::Parse(format!(
+                    "autotile edge `{s}` is not a tile"
+                )));
+            }
+            for &(base, variant, share) in &a.variants {
+                if !a.edges.contains(&base) {
+                    return Err(SceneError::Parse(format!(
+                        "autotile variant `{variant}`: `{base}` is not an edge"
+                    )));
+                }
+                if !known(variant) {
+                    return Err(SceneError::Parse(format!(
+                        "autotile variant `{variant}` is not a tile"
+                    )));
+                }
+                if share == 0 || share > 1000 {
+                    return Err(SceneError::Parse(format!(
+                        "autotile variant `{variant}`: {share} is not 1 to 1000 per mille"
+                    )));
+                }
+            }
+            for base in a.edges {
+                let sum: u32 = a.variants.iter().filter(|v| v.0 == base).map(|v| v.2).sum();
+                if sum > 1000 {
+                    return Err(SceneError::Parse(format!(
+                        "autotile variants of `{base}` take {sum} of 1000 cells"
+                    )));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -171,9 +296,22 @@ impl TileSet {
         let w: TileSetWire = ron::from_str(text).map_err(|e| SceneError::Parse(e.to_string()))?;
         let set = Self {
             texture: w.texture,
+            filter: w.filter.into(),
             tile_size: Vec2::new(w.tile_size.0, w.tile_size.1),
             spacing: w.spacing,
             margin: w.margin,
+            autotile: match w.autotile {
+                Some(a) => Some(Autotile {
+                    variants: a.variants,
+                    ..Autotile::new(&a.edges).ok_or_else(|| {
+                        SceneError::Parse(format!(
+                            "autotile edges {:?}: 16 symbols, one per mask",
+                            a.edges
+                        ))
+                    })?
+                }),
+                None => None,
+            },
             tiles: w
                 .tiles
                 .into_iter()
@@ -182,6 +320,7 @@ impl TileSet {
                     name: t.name,
                     atlas: t.atlas,
                     color: Color::new(t.color.0, t.color.1, t.color.2, t.color.3),
+                    collides: t.collides,
                 })
                 .collect(),
             texture_id: None,
@@ -193,9 +332,14 @@ impl TileSet {
     pub fn to_ron(&self) -> String {
         let w = TileSetWire {
             texture: self.texture.clone(),
+            filter: self.filter.into(),
             tile_size: (self.tile_size.x, self.tile_size.y),
             spacing: self.spacing,
             margin: self.margin,
+            autotile: self.autotile.as_ref().map(|a| AutotileWire {
+                edges: a.edges.iter().collect(),
+                variants: a.variants.clone(),
+            }),
             tiles: self
                 .tiles
                 .iter()
@@ -204,6 +348,7 @@ impl TileSet {
                     name: t.name.clone(),
                     atlas: t.atlas,
                     color: (t.color.r, t.color.g, t.color.b, t.color.a),
+                    collides: t.collides,
                 })
                 .collect(),
         };
@@ -219,7 +364,11 @@ impl TileSet {
         rendering: &mut dyn RenderingServer,
     ) -> Result<(), AssetError> {
         if !self.texture.is_empty() {
-            self.texture_id = Some(assets.texture(&self.texture, rendering)?.get().id);
+            let id = assets.texture(&self.texture, rendering)?.get().id;
+            if self.filter == TextureFilter::Nearest {
+                rendering.set_texture_filter(id, self.filter);
+            }
+            self.texture_id = Some(id);
         }
         Ok(())
     }
@@ -240,23 +389,40 @@ impl Asset for TileSet {
 // --- TileMap ---------------------------------------------------------
 
 /// A grid of tile symbols drawn through a [`TileSet`]. Cell `(0, 0)` is
-/// the top-left one, at `position` in world space; each cell is
-/// `cell_size` world units.
+/// the top-left one, at the map's local origin; each cell is
+/// `cell_size` local units. The `transform` (ADR-064) places the map in
+/// its parent's space: `position` is cell `(0, 0)`'s corner there.
 ///
-/// Saved properties: `position`, `cell_size`, `tile_set` (the set's
-/// asset path) and `rows` (one string per row, `' '` for empty), plus
-/// `visible` and `z` as the scene entry's own fields.
+/// The cell helpers (`cell_to_world`, `world_to_cell`, `cell_rect`, …)
+/// work in the **parent's space**, which is world space for a map with
+/// no transformed ancestor. Rects are exact while the map is not
+/// rotated; points always are.
+///
+/// Saved properties: `position`, `rotation`, `scale`, `cell_size`, `tile_set` (the set's
+/// asset path), `rows` (one string per row, `' '` for empty) and
+/// `modulate` (multiplies every tile), plus `visible` and `z` as the
+/// scene entry's own fields.
+///
+/// In `ready`, with the loop's `AssetServer`, a set that names an atlas
+/// without a loaded texture gets it (ADR-069).
 #[derive(Debug, Clone)]
 pub struct TileMap {
     name: String,
-    pub position: Vec2,
+    pub transform: Transform2D,
     pub cell_size: Vec2,
     pub z: f32,
     pub visible: bool,
+    /// Multiplies every tile's colour (`CanvasItem`).
+    pub modulate: Color,
+    /// The layers its colliding tiles sit on (ADR-070); `0`, the
+    /// default, gives it no collision.
+    pub collision_layer: u32,
     /// Asset path of the tile set, saved with the scene; the loaded set
     /// is given with [`Self::set_tile_set`].
     pub tile_set_path: String,
     tile_set: Option<Arc<TileSet>>,
+    /// Keeps the atlas loaded in `ready` cached.
+    texture_handle: Option<Handle<Texture>>,
     width: usize,
     height: usize,
     cells: Vec<char>,
@@ -266,12 +432,15 @@ impl Default for TileMap {
     fn default() -> Self {
         Self {
             name: "TileMap".into(),
-            position: Vec2::ZERO,
+            transform: Transform2D::IDENTITY,
             cell_size: Vec2::splat(32.0),
             z: 0.0,
             visible: true,
+            modulate: Color::WHITE,
+            collision_layer: 0,
             tile_set_path: String::new(),
             tile_set: None,
+            texture_handle: None,
             width: 0,
             height: 0,
             cells: Vec::new(),
@@ -309,7 +478,7 @@ impl TileMap {
     }
 
     pub fn at(mut self, position: Vec2) -> Self {
-        self.position = position;
+        self.transform.position = position;
         self
     }
 
@@ -344,6 +513,84 @@ impl TileMap {
             }
             None => false,
         }
+    }
+
+    /// The 4-neighbour mask of `(col, row)` under `rule`: up 1, right
+    /// 2, down 4, left 8 for each neighbour that is terrain.
+    pub fn terrain_mask(&self, rule: &Autotile, col: usize, row: usize) -> u8 {
+        let is = |c: Option<usize>, r: Option<usize>| match (c, r) {
+            (Some(c), Some(r)) => self.cell(c, r).is_some_and(|s| rule.contains(s)),
+            _ => false,
+        };
+        (is(Some(col), row.checked_sub(1)) as u8)
+            | (is(Some(col + 1), Some(row)) as u8) << 1
+            | (is(Some(col), Some(row + 1)) as u8) << 2
+            | (is(col.checked_sub(1), Some(row)) as u8) << 3
+    }
+
+    /// Paint terrain with `rule` (ADR-079): `on` makes `(col, row)`
+    /// terrain, otherwise empties it; then it and its four neighbours
+    /// that are terrain take the tile their neighbours call for. Cells
+    /// that are not terrain are never changed. Returns the cells that
+    /// changed.
+    pub fn paint_terrain(
+        &mut self,
+        rule: &Autotile,
+        col: usize,
+        row: usize,
+        on: bool,
+    ) -> Vec<(usize, usize)> {
+        let mut changed = Vec::new();
+        if self.index(col, row).is_none() {
+            return changed;
+        }
+        let was = self.cell(col, row);
+        let now = if on { rule.edges[0] } else { EMPTY };
+        if was != Some(now) && !(on && was.is_some_and(|s| rule.contains(s))) {
+            self.set_cell(col, row, Some(now));
+            changed.push((col, row));
+        }
+        let around = [
+            Some((col, row)),
+            row.checked_sub(1).map(|r| (col, r)),
+            Some((col + 1, row)),
+            Some((col, row + 1)),
+            col.checked_sub(1).map(|c| (c, row)),
+        ];
+        for (c, r) in around.into_iter().flatten() {
+            let Some(s) = self.cell(c, r) else { continue };
+            if !rule.contains(s) {
+                continue;
+            }
+            let pick = rule.pick(self.terrain_mask(rule, c, r), c, r);
+            if pick != s {
+                self.set_cell(c, r, Some(pick));
+                if !changed.contains(&(c, r)) {
+                    changed.push((c, r));
+                }
+            }
+        }
+        changed
+    }
+
+    /// Re-pick every terrain cell under `rule` (after the rule changed).
+    pub fn retile(&mut self, rule: &Autotile) -> usize {
+        let mut n = 0;
+        for row in 0..self.height {
+            for col in 0..self.width {
+                let Some(s) = self.cell(col, row) else {
+                    continue;
+                };
+                if rule.contains(s) {
+                    let pick = rule.pick(self.terrain_mask(rule, col, row), col, row);
+                    if pick != s {
+                        self.set_cell(col, row, Some(pick));
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
     }
 
     /// Set every cell to `symbol`.
@@ -429,30 +676,46 @@ impl TileMap {
 
     // --- Cell <-> world ---
 
-    /// The world rectangle of `(col, row)` (any cell, in bounds or not).
+    /// The parent-space rectangle of `(col, row)` (any cell, in bounds
+    /// or not).
     pub fn cell_rect(&self, col: usize, row: usize) -> Rect {
         let p = self.cell_to_world(col, row);
+        let size = self.cell_size * self.transform.scale;
+        Rect::new(p.x, p.y, size.x, size.y)
+    }
+
+    /// `(col, row)`'s rectangle in the map's own space.
+    pub fn local_cell_rect(&self, col: usize, row: usize) -> Rect {
+        let p = Vec2::new(col as f32, row as f32) * self.cell_size;
         Rect::new(p.x, p.y, self.cell_size.x, self.cell_size.y)
     }
 
-    /// The world position of `(col, row)`'s top-left corner.
+    /// The parent-space position of `(col, row)`'s top-left corner.
     pub fn cell_to_world(&self, col: usize, row: usize) -> Vec2 {
-        self.position + Vec2::new(col as f32, row as f32) * self.cell_size
+        self.transform
+            .apply(Vec2::new(col as f32, row as f32) * self.cell_size)
     }
 
-    /// The world position of `(col, row)`'s centre.
+    /// The parent-space position of `(col, row)`'s centre.
     pub fn cell_center(&self, col: usize, row: usize) -> Vec2 {
-        self.cell_to_world(col, row) + self.cell_size * 0.5
+        self.transform
+            .apply((Vec2::new(col as f32, row as f32) + 0.5) * self.cell_size)
     }
 
-    /// The cell under `world`, or `None` outside the map (or with a
-    /// non-positive `cell_size`). A point on a shared edge belongs to
-    /// the cell right / below it.
+    /// The cell under the parent-space point `world`, or `None` outside
+    /// the map (or with a non-positive `cell_size`). A point on a shared
+    /// edge belongs to the cell right / below it.
     pub fn world_to_cell(&self, world: Vec2) -> Option<(usize, usize)> {
+        let local = self.transform.to_affine().inverse().transform_point2(world);
+        self.local_to_cell(local)
+    }
+
+    /// The cell under `local`, a point in the map's own space.
+    pub fn local_to_cell(&self, local: Vec2) -> Option<(usize, usize)> {
         if self.cell_size.x <= 0.0 || self.cell_size.y <= 0.0 {
             return None;
         }
-        let local = (world - self.position) / self.cell_size;
+        let local = local / self.cell_size;
         if local.x < 0.0 || local.y < 0.0 {
             return None;
         }
@@ -460,14 +723,46 @@ impl TileMap {
         (col < self.width && row < self.height).then_some((col, row))
     }
 
-    /// The whole map's world rectangle.
+    /// The colliding cells (ADR-070), merged into horizontal runs, in
+    /// the map's own space: one rectangle per run of neighbouring cells
+    /// in a row whose tile `collides`. Merging keeps a body sliding along
+    /// a floor from catching on the seams between cells. Empty without
+    /// a tile set.
+    pub fn collision_runs(&self) -> Vec<Rect> {
+        let Some(set) = self.tile_set() else {
+            return Vec::new();
+        };
+        let collides = |c: Option<char>| c.and_then(|c| set.tile(c)).is_some_and(|t| t.collides);
+        let mut runs = Vec::new();
+        for row in 0..self.height {
+            let mut col = 0;
+            while col < self.width {
+                if !collides(self.cell(col, row)) {
+                    col += 1;
+                    continue;
+                }
+                let start = col;
+                while col < self.width && collides(self.cell(col, row)) {
+                    col += 1;
+                }
+                runs.push(Rect::new(
+                    start as f32 * self.cell_size.x,
+                    row as f32 * self.cell_size.y,
+                    (col - start) as f32 * self.cell_size.x,
+                    self.cell_size.y,
+                ));
+            }
+        }
+        runs
+    }
+
+    /// The whole map's parent-space rectangle.
     pub fn bounds(&self) -> Rect {
-        Rect::new(
-            self.position.x,
-            self.position.y,
-            self.width as f32 * self.cell_size.x,
-            self.height as f32 * self.cell_size.y,
-        )
+        let p = self.transform.position;
+        let size = Vec2::new(self.width as f32, self.height as f32)
+            * self.cell_size
+            * self.transform.scale;
+        Rect::new(p.x, p.y, size.x, size.y)
     }
 
     fn index(&self, col: usize, row: usize) -> Option<usize> {
@@ -487,7 +782,18 @@ impl Object for TileMap {
     }
 }
 
-const PROPERTIES: &[&str] = &["position", "cell_size", "tile_set", "rows", "visible", "z"];
+const PROPERTIES: &[&str] = &[
+    "position",
+    "rotation",
+    "scale",
+    "cell_size",
+    "tile_set",
+    "rows",
+    "modulate",
+    "collision_layer",
+    "visible",
+    "z",
+];
 
 impl NodeName for TileMap {
     fn name(&self) -> &str {
@@ -504,10 +810,14 @@ impl NodeName for TileMap {
 
     fn get_property(&self, key: &str) -> Option<Variant> {
         Some(match key {
-            "position" => Variant::Vec2(self.position),
+            "position" => Variant::Vec2(self.transform.position),
+            "rotation" => self.transform.rotation.to_variant(),
+            "scale" => Variant::Vec2(self.transform.scale),
             "cell_size" => Variant::Vec2(self.cell_size),
             "tile_set" => Variant::String(self.tile_set_path.clone()),
             "rows" => Variant::Array(self.rows().into_iter().map(Variant::String).collect()),
+            "modulate" => Variant::Color(self.modulate),
+            "collision_layer" => self.collision_layer.to_variant(),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -516,7 +826,11 @@ impl NodeName for TileMap {
 
     fn set_property(&mut self, key: &str, value: &Variant) -> bool {
         match (key, value) {
-            ("position", Variant::Vec2(v)) => self.position = *v,
+            ("position", Variant::Vec2(v)) => self.transform.position = *v,
+            ("rotation", v) if v.as_f64().is_some() => {
+                self.transform.rotation = v.as_f64().unwrap_or_default() as f32
+            }
+            ("scale", Variant::Vec2(v)) => self.transform.scale = *v,
             ("cell_size", Variant::Vec2(v)) => self.cell_size = *v,
             ("tile_set", Variant::String(s)) => self.tile_set_path = s.clone(),
             ("rows", Variant::Array(items)) => {
@@ -529,6 +843,11 @@ impl NodeName for TileMap {
                 }
                 self.set_rows(&rows);
             }
+            ("modulate", Variant::Color(c)) => self.modulate = *c,
+            ("collision_layer", v) => match u32::from_variant(v) {
+                Some(layer) => self.collision_layer = layer,
+                None => return false,
+            },
             ("visible", Variant::Bool(b)) => self.visible = *b,
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,
@@ -540,15 +859,47 @@ impl NodeName for TileMap {
     fn property_hint(&self, _key: &str) -> PropertyHint {
         PropertyHint::None
     }
+
+    fn transform(&self) -> Option<&Transform2D> {
+        Some(&self.transform)
+    }
+
+    fn transform_mut(&mut self) -> Option<&mut Transform2D> {
+        Some(&mut self.transform)
+    }
 }
 
 impl Node for TileMap {
+    fn local_bounds(&self) -> Option<Rect> {
+        Some(Rect::new(
+            0.0,
+            0.0,
+            self.width as f32 * self.cell_size.x,
+            self.height as f32 * self.cell_size.y,
+        ))
+    }
+
     fn z(&self) -> f32 {
         self.z
     }
 
     fn visible(&self) -> bool {
         self.visible
+    }
+
+    /// Load the set's atlas through the loop's `AssetServer` if it names
+    /// one that is not loaded (ADR-069).
+    fn ready(&mut self, ctx: &mut NodeContext) {
+        let Some(set) = &self.tile_set else { return };
+        if set.texture_id.is_some() || set.texture.is_empty() {
+            return;
+        }
+        let path = set.texture.clone();
+        if let Some(handle) = crate::library::load_texture(ctx, &self.name, &path, set.filter) {
+            let id = handle.get().id;
+            Arc::make_mut(self.tile_set.as_mut().expect("checked above")).texture_id = Some(id);
+            self.texture_handle = Some(handle);
+        }
     }
 
     /// Row by row, top-left first. A cell whose symbol the set does not
@@ -559,13 +910,14 @@ impl Node for TileMap {
             let Some(tile) = set.tile(symbol) else {
                 continue;
             };
-            let dst = self.cell_rect(col, row);
+            let dst = self.local_cell_rect(col, row);
+            let color = crate::library::tint(tile.color, self.modulate);
             match (set.texture_id, tile.atlas) {
                 (Some(tex), Some((c, r))) => {
                     ctx.render()
-                        .draw_sprite(tex, dst, Some(set.region(c, r)), tile.color)
+                        .draw_sprite(tex, dst, Some(set.region(c, r)), color)
                 }
-                _ => ctx.render().draw_rect(dst, tile.color),
+                _ => ctx.render().draw_rect(dst, color),
             }
         }
     }

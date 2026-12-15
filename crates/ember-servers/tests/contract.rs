@@ -316,6 +316,10 @@ fn every_recorded_variant_is_constructible() {
         color: Color::WHITE,
         z: 0.0,
     };
+    let _ = RecordedCall::DrawCircles {
+        circles: vec![Circle::new(Vec2::ZERO, 1.0, Color::WHITE)],
+        z: 0.0,
+    };
     let _ = RecordedCall::DrawCircleOutline {
         center: Vec2::ZERO,
         radius: 1.0,
@@ -442,6 +446,38 @@ fn shapes_are_recorded_with_their_parameters() {
                 thickness: Some(2.0),
                 color: Color::GREEN,
                 z: 2.0
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_circle_batch_is_one_call_in_screen_space_and_an_empty_one_none() {
+    let mut r = MockRenderer::new();
+    frame(&mut r, |r| {
+        r.set_z(2.0);
+        r.draw_circles(&[]);
+        r.push_transform(glam::Affine2::from_scale_angle_translation(
+            Vec2::splat(2.0),
+            0.0,
+            Vec2::new(10.0, 0.0),
+        ));
+        r.draw_circles(&[
+            Circle::new(Vec2::new(1.0, 1.0), 3.0, Color::RED),
+            Circle::new(Vec2::new(2.0, 0.0), 1.0, Color::BLUE),
+        ]);
+        r.pop_transform();
+    });
+    assert_eq!(
+        r.calls(),
+        &[
+            RecordedCall::SetZ(2.0),
+            RecordedCall::DrawCircles {
+                circles: vec![
+                    Circle::new(Vec2::new(12.0, 2.0), 6.0, Color::RED),
+                    Circle::new(Vec2::new(14.0, 0.0), 2.0, Color::BLUE),
+                ],
+                z: 2.0,
             },
         ]
     );

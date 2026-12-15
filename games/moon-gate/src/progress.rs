@@ -6,7 +6,7 @@
 //! every level read it with `ctx.persistent::<Progress>(PROGRESS)`. It
 //! also owns the [`Kit`] (textures and sounds made in code), so they are
 //! made once per game. Its [`SaveData`] is written through
-//! `ember::stdlib::storage` (ADR-058): a RON file natively, `localStorage`
+//! `ember::assets::storage` (ADR-058): a RON file natively, `localStorage`
 //! on the web.
 //!
 //! Rules:
@@ -18,8 +18,8 @@
 use crate::art::Kit;
 use crate::scene::{self, LEVEL_FILES};
 use crate::sound::SoundBank;
+use ember::assets::storage::Storage;
 use ember::prelude::*;
-use ember::stdlib::storage::Storage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;

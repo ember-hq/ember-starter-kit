@@ -1,0 +1,67 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_jet",
+    nodes: [
+        (
+            name: "Jet",
+            class: "Area2D",
+            script: "scripts/jet.luau",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "position": Vec2(0.0, -1.0),
+                "size": Vec2(8.0, 32.0),
+            },
+        ),
+        (
+            name: "Flame",
+            class: "AnimatedSprite",
+            parent: ".",
+            properties: {
+                "clip": String("roar"),
+                "frames": String("sprites/fire.esprites"),
+                "playing": Bool(true),
+                "position": Vec2(-7.0, -21.0),
+                "scale": Vec2(1.0, 2.2),
+                "visible": Bool(false),
+            },
+        ),
+        (
+            name: "Nozzle",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "position": Vec2(0.0, 17.0),
+                "texture": String("art/jet.png"),
+            },
+        ),
+        (
+            name: "Sparks",
+            class: "Particles2D",
+            parent: ".",
+            properties: {
+                "amount": Int(12),
+                "color_end": Color(1.0, 0.3, 0.1, 0.0),
+                "color_start": Color(1.0, 0.8, 0.4, 1.0),
+                "direction": Vec2(0.0, -1.0),
+                "emitting": Bool(false),
+                "lifetime": Float(0.5),
+                "position": Vec2(0.0, 13.0),
+                "rate": Float(24.0),
+                "seed": Int(11),
+                "size": Float(1.0),
+                "speed_max": Float(50.0),
+                "speed_min": Float(20.0),
+                "spread": Float(25.0),
+            },
+        ),
+    ],
+)

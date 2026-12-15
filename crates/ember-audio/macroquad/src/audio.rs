@@ -18,7 +18,9 @@
 use std::collections::HashMap;
 
 use ember_servers::{AudioClipId, AudioFeature, AudioServer, ServerError, SoundId};
-use macroquad::audio::{PlaySoundParams, Sound, load_sound_from_bytes, play_sound, stop_sound};
+use macroquad::audio::{
+    PlaySoundParams, Sound, load_sound_from_bytes, play_sound, set_sound_volume, stop_sound,
+};
 
 pub struct MacroquadAudio {
     clips: HashMap<AudioClipId, Sound>,
@@ -157,6 +159,16 @@ impl AudioServer for MacroquadAudio {
 
     fn is_clip_ready(&self, clip: AudioClipId) -> bool {
         self.clips.contains_key(&clip)
+    }
+
+    fn set_volume(&mut self, sound: SoundId, volume: f32) {
+        if let Some(clip) = self
+            .sound_to_clip
+            .get(&sound)
+            .and_then(|c| self.clips.get(c))
+        {
+            set_sound_volume(clip, volume.clamp(0.0, 1.0) * self.master_volume);
+        }
     }
 
     fn stop(&mut self, sound: SoundId) {

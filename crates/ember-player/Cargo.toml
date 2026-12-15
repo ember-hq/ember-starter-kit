@@ -1,0 +1,15 @@
+[package]
+name = "ember-player"
+version.workspace = true
+edition.workspace = true
+description = "Plays any Ember project folder (game.eproject), natively and on the web."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ember = { workspace = true, features = ["script"] }
+
+[[bin]]
+name = "ember-player"
+path = "src/main.rs"

@@ -1,0 +1,12 @@
+// The finish gate's brazier (art/gate_finish.png, drawn by tools/make_art.py).
+(
+    texture: "art/gate_finish.png",
+    filter: Nearest,
+    frame_size: (28.0, 52.0),
+    columns: 4,
+    spacing: 2.0,
+    margin: 1.0,
+    clips: [
+        (name: "burn", frames: [0, 1, 2, 3], fps: 8.0),
+    ],
+)

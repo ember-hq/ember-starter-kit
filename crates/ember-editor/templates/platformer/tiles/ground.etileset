@@ -1,0 +1,9 @@
+// Two plain colour tiles; give the set a `texture` to draw art instead.
+(
+    filter: Nearest,
+    tile_size: (16.0, 16.0),
+    tiles: [
+        (symbol: '#', name: "ground", color: (0.36, 0.3, 0.42, 1.0)),
+        (symbol: '=', name: "top", color: (0.55, 0.78, 0.45, 1.0)),
+    ],
+)

@@ -368,9 +368,12 @@ pub fn draw_sprite(
     }
     let mut s = sprite.clone();
     let scale = size / frames.frame_size.x;
-    s.scale = Vec2::splat(scale);
-    s.position = center - frames.frame_size * scale / 2.0;
+    s.transform.scale = Vec2::splat(scale);
+    s.transform.position = center - frames.frame_size * scale / 2.0;
+    // The tree pushes a node's transform (ADR-064); this copy is in none.
+    ctx.render().push_transform(s.transform.to_affine());
     Node::draw(&s, ctx);
+    ctx.render().pop_transform();
     true
 }
 
@@ -657,6 +660,29 @@ mod tests {
             let b = fbm(v, 1.0, 2, 5);
             assert!((a - b).abs() < 1e-5, "column {v}");
         }
+    }
+
+    #[test]
+    fn a_sprite_is_drawn_centred_where_it_is_asked() {
+        use ember::servers::{MockRenderer, RecordedCall};
+        let tiles = crate::scene::tile_set();
+        let kit = Kit::new(&tiles, &mut MockRenderer::new(), SoundBank::default());
+        let sprite = Kit::sprite(&kit.spirit, "idle", 0);
+
+        let mut render = MockRenderer::new();
+        render.begin_frame(Rect::new(0.0, 0.0, 200.0, 200.0));
+        let at = Vec2::new(100.0, 60.0);
+        assert!(draw_sprite(
+            &mut DrawContext::new(&mut render),
+            Some(&sprite),
+            at,
+            40.0
+        ));
+        let drawn = render.calls().iter().find_map(|c| match c {
+            RecordedCall::DrawSprite { dst, .. } => Some(*dst),
+            _ => None,
+        });
+        assert_eq!(drawn, Some(Rect::new(80.0, 40.0, 40.0, 40.0)));
     }
 
     #[test]

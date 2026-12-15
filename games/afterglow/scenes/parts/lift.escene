@@ -1,0 +1,111 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_lift",
+    nodes: [
+        (
+            name: "Lift",
+            class: "Node2D",
+            script: "scripts/lift.luau",
+        ),
+        (
+            name: "Rail1",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.17, 0.15, 0.22, 1.0),
+                "position": Vec2(-19.0, -39.0),
+                "size": Vec2(2.0, 84.0),
+            },
+        ),
+        (
+            name: "Rail2",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.17, 0.15, 0.22, 1.0),
+                "position": Vec2(19.0, -39.0),
+                "size": Vec2(2.0, 84.0),
+            },
+        ),
+        (
+            name: "Pulley",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "position": Vec2(0.0, -86.0),
+                "texture": String("art/pulley.png"),
+            },
+        ),
+        (
+            name: "Shaft",
+            class: "Path2D",
+            parent: ".",
+            properties: {
+                "points": Array([
+                    Vec2(0.0, 0.0),
+                    Vec2(0.0, -70.0),
+                ]),
+                "position": Vec2(0.0, 4.0),
+            },
+        ),
+        (
+            name: "Car",
+            class: "PathFollow2D",
+            parent: "Shaft",
+            script: "scripts/platform.luau",
+            properties: {
+                "lift": Bool(true),
+                "looping": Bool(false),
+                "rotates": Bool(false),
+                "speed": Float(0.0),
+                "width": Int(36),
+            },
+        ),
+        (
+            name: "Deck",
+            class: "StaticBody2D",
+            parent: "Shaft/Car",
+            properties: {
+                "collision_layer": Int(1),
+                "collision_mask": Int(0),
+            },
+        ),
+        (
+            name: "Shape",
+            class: "CollisionShape2D",
+            parent: "Shaft/Car/Deck",
+            properties: {
+                "size": Vec2(36.0, 8.0),
+            },
+        ),
+        (
+            name: "Look",
+            class: "Sprite",
+            parent: "Shaft/Car/Deck",
+            properties: {
+                "filter": String("Nearest"),
+                "position": Vec2(0.0, 1.0),
+                "texture": String("art/lift.png"),
+            },
+        ),
+        (
+            name: "Rider",
+            class: "Area2D",
+            parent: "Shaft/Car",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+                "position": Vec2(0.0, -8.0),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: "Shaft/Car/Rider",
+            properties: {
+                "size": Vec2(48.0, 12.0),
+            },
+        ),
+    ],
+)

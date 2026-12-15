@@ -1,7 +1,7 @@
 //! `Camera2d`: which part of the world the screen shows (ADR-040).
 
 use ember_core::math::Rect;
-use glam::Vec2;
+use glam::{Affine2, Vec2};
 
 /// A 2D camera: `offset` is the world point at the screen's top-left,
 /// `zoom` the screen pixels per world unit. A world point `p` lands at
@@ -73,6 +73,16 @@ impl Camera2d {
         }
     }
 
+    /// This camera, then `screen`: a world point goes through `self`
+    /// first, and the result through `screen` (ADR-069: a `Camera2D`
+    /// view inside the letterbox of a virtual resolution).
+    pub fn then(self, screen: Self) -> Self {
+        Self {
+            offset: self.offset + screen.offset / self.zoom,
+            zoom: self.zoom * screen.zoom,
+        }
+    }
+
     pub fn world_to_screen(&self, world: Vec2) -> Vec2 {
         (world - self.offset) * self.zoom
     }
@@ -90,11 +100,74 @@ impl Camera2d {
         let p = self.world_to_screen(Vec2::new(world.x, world.y));
         Rect::new(p.x, p.y, self.length(world.w), self.length(world.h))
     }
+
+    /// This camera as an affine map, world to screen.
+    pub fn to_affine(&self) -> Affine2 {
+        Affine2::from_scale_angle_translation(Vec2::splat(self.zoom), 0.0, -self.offset * self.zoom)
+    }
+
+    /// The camera that draws a point `p` where this camera draws `t(p)`,
+    /// when `t` is a translation plus a positive uniform scale (ADR-064).
+    /// `None` for a rotation, a skew, or a non-uniform or negative scale:
+    /// those need a model matrix.
+    pub fn folded(self, t: Affine2) -> Option<Self> {
+        if t == Affine2::IDENTITY {
+            return Some(self);
+        }
+        let (x, y) = (t.matrix2.x_axis, t.matrix2.y_axis);
+        let s = x.x;
+        let eps = 1e-6 * s.abs().max(1.0);
+        let uniform = x.y.abs() <= eps && y.x.abs() <= eps && (y.y - s).abs() <= eps;
+        if !uniform || s <= 0.0 {
+            return None;
+        }
+        Some(Self {
+            offset: (self.offset - t.translation) / s,
+            zoom: self.zoom * s,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_folded_camera_draws_like_camera_after_transform() {
+        let cam = Camera2d::at(Vec2::new(30.0, -10.0)).with_zoom(1.5);
+        let t = Affine2::from_scale_angle_translation(Vec2::splat(2.0), 0.0, Vec2::new(7.0, 9.0));
+        let folded = cam.folded(t).expect("translation + uniform scale folds");
+        let p = Vec2::new(4.0, -3.0);
+        let want = cam.world_to_screen(t.transform_point2(p));
+        assert!((folded.world_to_screen(p) - want).length() < 1e-4);
+        assert!((folded.length(5.0) - cam.length(10.0)).abs() < 1e-4);
+        assert_eq!(cam.folded(Affine2::IDENTITY), Some(cam));
+    }
+
+    #[test]
+    fn then_applies_the_view_before_the_screen() {
+        let view = Camera2d::at(Vec2::new(100.0, 50.0)).with_zoom(2.0);
+        let screen = Camera2d::letterbox(Vec2::new(1000.0, 1000.0), Vec2::new(800.0, 600.0));
+        let both = view.then(screen);
+        let p = Vec2::new(130.0, 70.0);
+        let want = screen.world_to_screen(view.world_to_screen(p));
+        assert!((both.world_to_screen(p) - want).length() < 1e-4);
+        assert_eq!(Camera2d::IDENTITY.then(screen), screen);
+    }
+
+    #[test]
+    fn test_rotation_and_flips_do_not_fold() {
+        let cam = Camera2d::IDENTITY;
+        assert!(cam.folded(Affine2::from_angle(0.3)).is_none());
+        assert!(
+            cam.folded(Affine2::from_scale(Vec2::new(2.0, 1.0)))
+                .is_none()
+        );
+        assert!(cam.folded(Affine2::from_scale(Vec2::splat(-1.0))).is_none());
+        let p = Vec2::new(3.0, 4.0);
+        let c = Camera2d::at(Vec2::new(1.0, 2.0)).with_zoom(2.0);
+        assert!((c.to_affine().transform_point2(p) - c.world_to_screen(p)).length() < 1e-5);
+    }
 
     #[test]
     fn identity_and_scroll_keep_the_old_offset_rule() {

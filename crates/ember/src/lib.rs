@@ -6,7 +6,7 @@
 //! This is the crate a game depends on. [`prelude`] has what most code
 //! needs; the engine crates are also re-exported whole, by layer, for
 //! the rest ([`core`], [`scene`], [`servers`], [`input`], [`assets`],
-//! [`ui`], [`stdlib`]).
+//! [`ui`]).
 //!
 //! ```no_run
 //! use ember::prelude::*;
@@ -41,6 +41,10 @@
 //! node classes into it, usually from an example or a dev-dependency.
 
 pub use ember_core::MainLoop;
+pub use project::{ProjectRun, run_project};
+
+/// Run a game from its project folder (`game.eproject`, ADR-067).
+pub mod project;
 pub use ember_render_macroquad::{WindowConfig, WindowIcon, run, run_window, run_window_with};
 
 /// The `AssetServer`: textures, fonts, clips, scenes, hot reload.
@@ -53,11 +57,12 @@ pub use ember_input as input;
 /// The node tree, signals, groups, `.escene` scenes, tile maps, sprites,
 /// scene changes and the `SceneLoop`.
 pub use ember_scene as scene;
+/// The Luau script host (ADR-068), with the `script` feature.
+#[cfg(feature = "script")]
+pub use ember_script as script;
 /// The server traits (`RenderingServer`, `AudioServer`, cameras) and
 /// their mocks for headless tests.
 pub use ember_servers as servers;
-/// Reusable game bricks: text helpers, tweens, storage, grids, effects.
-pub use ember_stdlib as stdlib;
 /// UI nodes: buttons, labels, containers, scrolling.
 pub use ember_ui as ui;
 #[doc(hidden)]
@@ -74,7 +79,7 @@ pub mod __private {
 /// What most game code needs: `use ember::prelude::*;`.
 pub mod prelude {
     pub use ember_audio_macroquad::MacroquadAudio;
-    pub use ember_core::math::Rect;
+    pub use ember_core::math::{Rect, Transform2D};
     pub use ember_core::{Color, MainLoop, Object};
     pub use ember_input::prelude::*;
     pub use ember_macros::Node;

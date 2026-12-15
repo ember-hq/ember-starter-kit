@@ -2,8 +2,10 @@
 //! of a `TileMap` and becomes one undoable `SetProperty` on its `rows`;
 //! the map's tile set is read from the scene's folder or one above it.
 
+mod nodes;
+
 use ember_core::ClassDB;
-use ember_editor::{Command, Document, EditorError, nodes};
+use ember_editor::{Command, Document, EditorError};
 use ember_scene::{ClassDbNodes, NodeId, TileMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};

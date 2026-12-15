@@ -1,0 +1,10 @@
+// The game's input actions (ADR-052): run and jump.
+(
+    actions: [
+        (name: "ui_accept", keys: [Enter, Space]),
+        (name: "ui_cancel", keys: [Escape]),
+        (name: "left", keys: [Left, A]),
+        (name: "right", keys: [Right, D]),
+        (name: "jump", keys: [Space, Up, W]),
+    ],
+)

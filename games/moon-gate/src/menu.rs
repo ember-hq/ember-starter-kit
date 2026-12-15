@@ -17,7 +17,7 @@ use crate::progress::{self, PROGRESS, Progress};
 use crate::scene::{self, CANVAS, LEVEL_FILES};
 use ember::input::TouchPhase;
 use ember::prelude::*;
-use ember::stdlib::text;
+use ember::ui::text;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 

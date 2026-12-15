@@ -1,0 +1,15 @@
+(
+    format: 1,
+    uid: "uid://my_game_main",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+        ),
+        (
+            name: "Camera2D",
+            class: "Camera2D",
+            parent: ".",
+        ),
+    ],
+)

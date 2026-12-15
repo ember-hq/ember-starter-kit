@@ -1,0 +1,12 @@
+// The upgrade tree's cursor (art/cursor.png), drawn by tools/make_art.py.
+(
+    texture: "art/cursor.png",
+    filter: Nearest,
+    frame_size: (36.0, 32.0),
+    columns: 2,
+    spacing: 2.0,
+    margin: 1.0,
+    clips: [
+        (name: "breathe", frames: [0, 1], fps: 2.5),
+    ],
+)

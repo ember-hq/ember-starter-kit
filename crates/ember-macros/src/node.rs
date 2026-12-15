@@ -80,6 +80,9 @@ struct Exported {
     ident: Ident,
     ty: Type,
     values: Option<Vec<String>>,
+    /// `#[transform]`: a `Transform2D` field saved as `position`,
+    /// `rotation` and `scale` (ADR-064).
+    transform: bool,
 }
 
 /// `#[export]` fields, in declaration order (ADR-037).
@@ -91,6 +94,34 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
     for field in &data.fields {
         let mut export = false;
         let mut values = None;
+        let transform = field.attrs.iter().any(|a| a.path().is_ident("transform"));
+        if transform {
+            if field.attrs.iter().any(|a| a.path().is_ident("export")) {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    "#[transform] already exports position, rotation and scale; remove #[export]",
+                ));
+            }
+            if out.iter().any(|e: &Exported| e.transform) {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    "a node has at most one #[transform] field",
+                ));
+            }
+            let Some(ident) = field.ident.clone() else {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    "#[transform] needs a named field",
+                ));
+            };
+            out.push(Exported {
+                ident,
+                ty: field.ty.clone(),
+                values: None,
+                transform: true,
+            });
+            continue;
+        }
         for attr in field.attrs.iter().filter(|a| a.path().is_ident("export")) {
             match &attr.meta {
                 syn::Meta::Path(_) => export = true,
@@ -145,20 +176,51 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
             ident,
             ty: field.ty.clone(),
             values,
+            transform: false,
         });
     }
     Ok(out)
 }
 
 /// `property_list` / `get_property` / `set_property` for the exported
-/// fields. Nothing when there are none: the `NodeName` defaults apply.
+/// fields, and `transform` / `transform_mut` for a `#[transform]` field.
+/// Nothing when there are none: the `NodeName` defaults apply.
 fn property_methods(fields: &[Exported], core: &TokenStream, scene: &TokenStream) -> TokenStream {
     if fields.is_empty() {
         return TokenStream::new();
     }
-    let keys: Vec<String> = fields.iter().map(|f| f.ident.unraw().to_string()).collect();
-    let idents: Vec<&Ident> = fields.iter().map(|f| &f.ident).collect();
-    let types: Vec<&Type> = fields.iter().map(|f| &f.ty).collect();
+    // One entry per saved key: (key, place, type). A `#[transform]` field
+    // gives three keys whose type is inferred from the place.
+    let mut keys: Vec<String> = Vec::new();
+    let mut places: Vec<TokenStream> = Vec::new();
+    let mut readers: Vec<TokenStream> = Vec::new();
+    for f in fields {
+        let ident = &f.ident;
+        if f.transform {
+            for part in ["position", "rotation", "scale"] {
+                let part_ident = Ident::new(part, ident.span());
+                keys.push(part.to_string());
+                places.push(quote!(self.#ident.#part_ident));
+                readers.push(quote!(#core::VariantValue::from_variant(value)));
+            }
+        } else {
+            let ty = &f.ty;
+            keys.push(ident.unraw().to_string());
+            places.push(quote!(self.#ident));
+            readers.push(quote!(<#ty as #core::VariantValue>::from_variant(value)));
+        }
+    }
+    let transform = fields.iter().find(|f| f.transform).map(|f| {
+        let ident = &f.ident;
+        quote! {
+            fn transform(&self) -> ::std::option::Option<&#core::math::Transform2D> {
+                ::std::option::Option::Some(&self.#ident)
+            }
+            fn transform_mut(&mut self) -> ::std::option::Option<&mut #core::math::Transform2D> {
+                ::std::option::Option::Some(&mut self.#ident)
+            }
+        }
+    });
     let hinted = fields.iter().filter_map(|f| {
         let values = f.values.as_ref()?;
         let key = f.ident.unraw().to_string();
@@ -174,22 +236,23 @@ fn property_methods(fields: &[Exported], core: &TokenStream, scene: &TokenStream
     };
     quote! {
         #hint
+        #transform
         fn property_list(&self) -> &'static [&'static str] {
             &[#(#keys),*]
         }
         fn get_property(&self, key: &str) -> ::std::option::Option<#core::Variant> {
             match key {
                 #(#keys => ::std::option::Option::Some(
-                    #core::VariantValue::to_variant(&self.#idents)
+                    #core::VariantValue::to_variant(&#places)
                 ),)*
                 _ => ::std::option::Option::None,
             }
         }
         fn set_property(&mut self, key: &str, value: &#core::Variant) -> bool {
             match key {
-                #(#keys => match <#types as #core::VariantValue>::from_variant(value) {
+                #(#keys => match #readers {
                     ::std::option::Option::Some(v) => {
-                        self.#idents = v;
+                        #places = v;
                         true
                     }
                     ::std::option::Option::None => false,

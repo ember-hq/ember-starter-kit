@@ -28,11 +28,11 @@ use crate::menu;
 use crate::progress::{self, PROGRESS, Progress};
 use crate::rules::{Dir, Game};
 use crate::sound::SoundBank;
+use ember::assets::storage::Storage;
 use ember::core::ClassDB;
 use ember::input::ActionMap;
 use ember::prelude::*;
 use ember::scene::{ClassDbNodes, PackedScene, SceneError, SceneSet, TileMap, TileSet};
-use ember::stdlib::storage::Storage;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -43,6 +43,8 @@ pub const CANVAS: Vec2 = Vec2::new(480.0, 480.0);
 pub const TILES: &str = include_str!("../scenes/courtyard.etileset");
 /// Keys and swipes (ADR-052).
 pub const ACTIONS: &str = include_str!("../actions.ron");
+/// The scene `game.eproject` starts on: the title screen (ADR-067).
+pub const MAIN_SCENE: (&str, &str) = ("scenes/main.escene", include_str!("../scenes/main.escene"));
 
 /// A level scene built into the binary.
 #[derive(Debug, Clone, Copy)]
@@ -303,7 +305,7 @@ impl Node for Pool {
         let time = ctx.time() as f32 + self.pair as f32;
         art::pool(ctx.render(), c, self.size, time);
         let label = self.pair.to_string();
-        ember::stdlib::text::centered(
+        ember::ui::text::centered(
             ctx.render(),
             &label,
             c.x + self.size * 0.3,
@@ -841,9 +843,9 @@ impl Node for Courtyard {
         let cx = CANVAS.x / 2.0;
         let r = ctx.render();
         let title = format!("{} · {}", self.id(), self.title);
-        ember::stdlib::text::centered_shadowed(r, &title, cx, 40.0, 28.0, art::PAPER, 2.0);
+        ember::ui::text::centered_shadowed(r, &title, cx, 40.0, 28.0, art::PAPER, 2.0);
         let line = self.error.clone().unwrap_or_else(|| self.status());
-        ember::stdlib::text::centered(r, &line, cx, 72.0, 20.0, art::GLOW);
+        ember::ui::text::centered(r, &line, cx, 72.0, 20.0, art::GLOW);
         menu::draw_bar(r, &menu::LEVEL_BAR);
     }
 }
@@ -853,6 +855,12 @@ impl Node for Courtyard {
 /// The node classes of Moon Gate's scenes, for loading and the editor.
 pub fn classes() -> ClassDB {
     let mut db = ClassDB::new();
+    register(&mut db);
+    db
+}
+
+/// Add Moon Gate's classes to `db` (what `game.eproject`'s run hooks in).
+pub fn register(db: &mut ClassDB) {
     db.register_node::<Courtyard>();
     db.register_node::<TileMap>();
     db.register_node::<Spirit>();
@@ -863,7 +871,6 @@ pub fn classes() -> ClassDB {
     db.register_node::<menu::Title>();
     db.register_node::<menu::LevelSelect>();
     db.register_node::<Progress>();
-    db
 }
 
 /// The board's tile set, parsed once.
@@ -986,28 +993,36 @@ pub fn boot_tree(storage: Option<Storage>) -> NodeTree {
     let mut tree = NodeTree::new();
     let title = tree.insert(menu::Title::default());
     tree.set_root(title);
-    let progress = tree.insert(Progress::load(storage));
-    tree.make_persistent(progress)
-        .expect("the only persistent node");
+    add_progress(&mut tree, storage);
     tree
 }
 
-/// Opens the window on the title screen.
+/// The persistent [`Progress`] the screens read, loaded from `storage`.
+/// A scene file cannot hold a persistent node, so the project run adds
+/// it to the tree `scenes/main.escene` builds.
+pub fn add_progress(tree: &mut NodeTree, storage: Option<Storage>) {
+    let progress = tree.insert(Progress::load(storage));
+    tree.make_persistent(progress)
+        .expect("the only persistent node");
+}
+
+/// The project folder's files, built in (ADR-067): a released binary
+/// and the web build read no folder.
+pub const PROJECT: &str = include_str!("../game.eproject");
+
+/// Moon Gate's project as [`ember::project::MemorySource`]: the project
+/// file and the files it names.
+pub fn project_files() -> ember::project::MemorySource {
+    ember::project::MemorySource::new()
+        .with(ember::project::PROJECT_FILE, PROJECT)
+        .with(MAIN_SCENE.0, MAIN_SCENE.1)
+        .with("actions.ron", ACTIONS)
+}
+
+/// Opens the window on the title screen, from the project.
 pub fn run() {
-    let tree = boot_tree(Some(Storage::new("moon-gate")));
-    let game = SceneLoop::new(
-        tree,
-        MacroquadRenderer::new(),
-        MacroquadAudio::new(),
-        Rect::new(0.0, 0.0, CANVAS.x, CANVAS.y),
-    )
-    .with_class_db(classes())
-    .with_action_map(action_map())
-    .with_virtual_resolution(CANVAS.x, CANVAS.y);
-    run_window(
-        "Moon Gate - Powered by Ember",
-        CANVAS.x as i32,
-        CANVAS.y as i32,
-        game,
-    );
+    ember::ProjectRun::embedded(project_files())
+        .classes(register)
+        .tree(|tree| add_progress(tree, Some(Storage::new("moon-gate"))))
+        .run();
 }

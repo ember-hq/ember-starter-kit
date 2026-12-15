@@ -1,10 +1,12 @@
 //! The editor window, headless (session 6.2): select a node in the
 //! outline, edit `size` in the inspector, see the preview, save.
 
+mod nodes;
+
 use ember_core::MainLoop;
 use ember_core::math::Rect;
+use ember_editor::Document;
 use ember_editor::app::{EditorApp, EditorLayout, Inspector, Outline, Toolbar, build_tree, panel};
-use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer, RecordedCall};
@@ -185,7 +187,7 @@ fn clicking_a_node_fills_the_inspector() {
     let mut e = editor();
     select_sprite(&mut e);
     let header = panel::<Inspector>(&e.tree).unwrap().header;
-    assert_eq!(label(&e, header), "Class  Sprite");
+    assert_eq!(label(&e, header), "Class  Block");
     assert_eq!(texts(&e, "size"), ["32.0", "32.0"]);
     let _texture = row(&e, "texture");
     let b = outline_button(&e, "Sprite");

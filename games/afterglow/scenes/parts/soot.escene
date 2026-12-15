@@ -1,0 +1,42 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_soot",
+    nodes: [
+        (
+            name: "Soot",
+            class: "Area2D",
+            script: "scripts/hazard.luau",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+                "width": Int(34),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(34.0, 6.0),
+            },
+        ),
+        (
+            name: "Smoke",
+            class: "Particles2D",
+            parent: ".",
+            properties: {
+                "amount": Int(16),
+                "color_end": Color(0.2, 0.18, 0.2, 0.0),
+                "color_start": Color(0.3, 0.25, 0.28, 0.8),
+                "direction": Vec2(0.0, -1.0),
+                "lifetime": Float(2.0),
+                "rate": Float(5.0),
+                "seed": Int(7),
+                "size": Float(1.5),
+                "speed_max": Float(10.0),
+                "speed_min": Float(4.0),
+                "spread": Float(30.0),
+            },
+        ),
+    ],
+)

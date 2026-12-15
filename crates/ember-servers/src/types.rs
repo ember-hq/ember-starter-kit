@@ -91,6 +91,25 @@ pub enum TextureFilter {
     Nearest,
 }
 
+impl TextureFilter {
+    /// The names a scene or resource file uses (`#[export(enum)]`).
+    pub const NAMES: [&'static str; 2] = ["Linear", "Nearest"];
+}
+
+impl ember_core::VariantValue for TextureFilter {
+    fn to_variant(&self) -> ember_core::Variant {
+        ember_core::Variant::String(Self::NAMES[*self as usize].into())
+    }
+
+    fn from_variant(v: &ember_core::Variant) -> Option<Self> {
+        match v.as_str()? {
+            "Linear" => Some(Self::Linear),
+            "Nearest" => Some(Self::Nearest),
+            _ => None,
+        }
+    }
+}
+
 /// Audio capability flags, probed with `AudioServer::supports`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -98,4 +117,23 @@ pub enum AudioFeature {
     PitchShift,
     Streaming,
     PositionalAudio,
+}
+
+/// One filled circle of a [`draw_circles`](crate::RenderingServer::draw_circles)
+/// batch: particles, sparks, dots.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Circle {
+    pub center: glam::Vec2,
+    pub radius: f32,
+    pub color: ember_core::Color,
+}
+
+impl Circle {
+    pub fn new(center: glam::Vec2, radius: f32, color: ember_core::Color) -> Self {
+        Self {
+            center,
+            radius,
+            color,
+        }
+    }
 }

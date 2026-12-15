@@ -5,6 +5,69 @@ Notable changes to Ember, newest first. Versions follow
 may change the API. The numbers in brackets are the
 [design decisions](docs/decisions.md) behind each change.
 
+## [0.3.0] — 2026-12-15
+
+A whole game can now be made in the editor, with no Rust: a project
+folder, built-in nodes, Luau scripts, and an export button.
+
+**Afterglow**, a platformer with no Rust, is in the kit: `make afterglow`.
+Its dev panel (F1) and its bench (B in the hearth) are on, so you can test
+the engine with it.
+
+### Making games
+
+- **Projects**: a game is a folder with a `game.eproject`.
+  `ember-player <folder>` plays it, natively and in the browser (ADR-067).
+- **Luau scripts on nodes**, with exported fields, signals, timers, input,
+  scene changes and saves. The whole API is in
+  [API.md](crates/ember-script/API.md) (ADR-068, ADR-080).
+- **Built-in nodes**: sprites, shapes, labels, cameras, timers, sounds,
+  music, tweens, paths and particles (ADR-069).
+- **Physics nodes**: areas, static and kinematic bodies with
+  `move_and_slide`, and solid tile maps (ADR-070).
+- **UI in scenes**: every control can be placed in an `.escene` file, and
+  `CanvasLayer` keeps a HUD still while the camera moves (ADR-084).
+
+### Editor
+
+- A start screen with New Game, templates and recent games (ADR-071).
+- A Project tab for the game's files: rename, move, delete, import, drag
+  onto the scene (ADR-072).
+- Move, rotate and scale handles, snapping, multi-selection, copy and
+  paste (ADR-073).
+- Scripts, groups and signals in the inspector, and a Script tab
+  (ADR-074, ADR-075).
+- Project Settings with an input map, a sprite sheet editor, and a tile
+  set editor with autotile and a terrain brush (ADR-076, ADR-078,
+  ADR-079).
+- Play runs scripts, shows their output, and reloads them while the game
+  runs. Export makes a desktop or a web build (ADR-077, ADR-083).
+- Sound and image settings, and WAV to OGG conversion (ADR-085).
+
+### Engine
+
+- **Transform hierarchy**: positions, rotations and scales are relative to
+  the parent (ADR-064).
+- **Draw order follows `z`** through the whole tree, and a child's `z`
+  counts from its parent's (ADR-082).
+- Pause, time scale, and nodes that keep running while paused (ADR-082).
+- Particles draw in one batch (ADR-081).
+- One collision path behind every query (ADR-066).
+
+### Changes that can break your game
+
+- **`ember-stdlib` is gone.** `ember::stdlib::storage` is now
+  `ember::assets::storage`; tweens and effects are in `ember::scene`, text
+  in `ember::ui`, grids and config in `ember::core` (ADR-065).
+- **Positions are local.** A child of a moved node moves with it.
+- **A node's `draw` no longer applies its own position**: the tree does.
+  If you call another node's `draw` yourself, push its transform first.
+- `AnimatedSprite` and `TileMap` keep their place in `transform`, not in
+  `position` and `scale` fields. Scene files load unchanged.
+- **`z` sorts across the tree.** A node that opens a clip in `draw` and
+  closes it in `draw_after_children` must return `true` from
+  `draws_with_children`.
+
 ## [0.2.1] — 2026-12-06
 
 The first public release, as this starter kit: the engine and one example

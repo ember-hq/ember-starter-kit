@@ -2,16 +2,21 @@
 
 [![CI](https://github.com/ember-hq/ember-starter-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/ember-hq/ember-starter-kit/actions/workflows/ci.yml)
 
-A 2D game engine in Rust, with a node tree, typed signals and a scene
-editor. Games run natively (macOS, Linux, Windows) and in the browser.
+A 2D game engine in Rust, with a node tree, typed signals and an editor
+that can make a whole game. Write the behaviour in Luau scripts or in
+Rust. Games run natively (macOS, Linux, Windows) and in the browser.
 
-This starter kit holds the engine and **Moon Gate**, a sliding puzzle I
-made with it: 25 levels built in the editor, with art and sound made in
-code.
+This starter kit holds the engine and two games I made with it:
 
-![Moon Gate: the spirit slides across an ink-wash courtyard](docs/media/moon-gate.gif)
+- **Afterglow**, a platformer where copies of your best run earn for you.
+  It has no Rust: scenes, Luau scripts, art and sound.
+- **Moon Gate**, a sliding puzzle in Rust: 25 levels built in the editor,
+  with art and sound made in code.
 
-**[▶ Play Moon Gate in your browser](https://ember-hq.github.io/ember-starter-kit/)**
+![Afterglow: the spark runs a course among replays of its best run](docs/media/afterglow.gif)
+
+**[▶ Play Afterglow](https://ember-hq.github.io/ember-starter-kit/afterglow/)** ·
+**[▶ Play Moon Gate](https://ember-hq.github.io/ember-starter-kit/)** in your browser
 
 ## Quick start
 
@@ -21,20 +26,61 @@ You need Rust (stable, edition 2024: `rustup update`). On Linux, also
 ```sh
 git clone https://github.com/ember-hq/ember-starter-kit
 cd ember-starter-kit
-cargo run -p moon-gate          # play: arrows or WASD, Z undo, R restart
+make start                      # the editor: New Game…, then F5 plays it
+make afterglow                  # play Afterglow
+make edit-afterglow             # open it in the editor, F5 plays it
+cargo run -p moon-gate          # play Moon Gate: arrows or WASD, Z undo, R restart
 make edit                       # open level 1-01 in the editor, F5 plays it
 make web && make web-serve      # the browser build, on http://localhost:8000
 make ci                         # format, clippy, architecture gates, tests
 ```
 
 `make` alone lists every target. [docs/getting-started.md](docs/getting-started.md)
-walks through running, editing a level and starting a game of your own.
+walks through making a game in the editor, editing a Moon Gate level and
+starting a game in Rust.
 
-![The editor with a Moon Gate level open](docs/media/editor.png)
+![The editor with Afterglow's title screen open](docs/media/editor.png)
+
+## Try to break it
+
+Afterglow ships with my own tools open, and I would like to know what you
+find:
+
+- **F1** (fn+F1 on a Mac laptop) opens the **dev panel**: warp to any
+  course, unlock every move, fly, skip time.
+- **B**, in the hearth, opens the **bench**: add afterglows, each a node
+  with a script, until the frame rate drops.
+
+![The bench: 1,100 afterglows on one screen](docs/media/afterglow-bench.png)
+
+[games/afterglow/README.md](games/afterglow/README.md) has the keys and how
+to report a result.
 
 ## What a game looks like
 
-A game is a tree of nodes. A node is a Rust struct; the derive writes its
+A game is a tree of nodes. There are two ways to give a node behaviour.
+
+**A Luau script.** The game is a project folder: scenes, scripts, art and a
+`game.eproject`. The editor makes all of it, and no compiler is needed.
+
+```lua
+-- scripts/player.luau, on a KinematicBody2D
+export = { speed = 120, jump = 300, gravity = 900 }
+
+function physics_process(self, dt)
+  local y = self.velocity.y + self.gravity * dt
+  if self:is_on_floor() and input.pressed("jump") then
+    y = -self.jump
+  end
+  self.velocity = vec2(input.axis("left", "right") * self.speed, y)
+  self:move_and_slide()
+end
+```
+
+[The Luau API](crates/ember-script/API.md) lists everything a script can
+call.
+
+**Rust.** A node is a struct; the derive writes its
 name and exported properties, and you write only the behaviour it needs.
 A child that has news emits a signal, and whoever cares connects to it.
 
@@ -113,39 +159,39 @@ macroquad (`make macroquad`).
 
 | Layer | Crate | What it does |
 |---|---|---|
-| 1 Core | `ember-core` | Math, colour, time, `Object`, `ClassDB`, variants |
+| 1 Core | `ember-core` | Math, colour, time, `Object`, `ClassDB`, variants, grids, `.env` config |
 | 1 Core | `ember-macros` | `#[derive(Node)]` with `#[export]` fields |
-| 1 Core | `ember-stdlib` | Game bricks: tweens, storage, grids, text, effects |
 | 2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `PhysicsServer`, cameras, mocks |
 | 2 Servers | `ember-input` | The `Input` frame snapshot and action maps (keys, gamepad, mouse, touch, swipes) |
 | 2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The window, drawing and sound, through macroquad |
-| 3 Scene | `ember-scene` | `NodeTree`, signals, groups, `.escene` scenes, `TileMap`, `AnimatedSprite`, scene changes, `SceneLoop` |
+| 3 Scene | `ember-scene` | `NodeTree`, signals, groups, `.escene` scenes, the built-in nodes (sprites, cameras, physics bodies, particles…), `SceneLoop` |
 | 3 Scene | `ember-ui` | UI nodes: buttons, labels, text fields, containers, scrolling |
 | 3 Scene | `ember-assets` | `AssetServer`: textures, fonts, sounds, scenes, hot reload |
+| 3 Scene | `ember-script` | Luau scripts on nodes: sandboxed, natively and on the web |
 | 4 Main | `ember` | The facade a game depends on: `use ember::prelude::*` |
-| 4 Main | `ember-editor` | The scene editor: tree, inspector, tile brush, Play / Stop, undo, lossless save |
+| 4 Main | `ember-editor` | The editor: projects, scenes, scripts, sprites, tiles, Play, export |
+| 4 Main | `ember-player` | Plays any project folder (`game.eproject`), natively and on the web |
 
 [DESIGN.md](DESIGN.md) explains how it fits together and why.
-[games/moon-gate/DESIGN.md](games/moon-gate/DESIGN.md) is the game's own
+[games/moon-gate/DESIGN.md](games/moon-gate/DESIGN.md) is Moon Gate's own
 design.
 
 ## Status
 
-Ember is at **0.2**, before 1.0: the API changes with each minor version,
-and nothing is on crates.io yet (depend on it by path or `git`). I built
-it by porting a set of small games of my own onto it, then designing Moon
-Gate for it.
+Ember is at **0.3**, before 1.0: the API changes with each minor version,
+and nothing is on crates.io yet (depend on it by path or `git`). The
+[changelog](CHANGELOG.md) lists what 0.3 changes for a game made with 0.2.
 
-Next, in 0.3: a transform hierarchy, a library of built-in nodes, games as
-project folders run by a prebuilt player, Lua scripts on nodes, and an
-editor that can make a whole game.
+Known limits: one rendering backend (macroquad), 2D only, and web builds of
+scripted games need the WASI SDK (`make setup-wasi`, macOS and Linux).
 
 ## Docs
 
-- [Getting started](docs/getting-started.md): run, edit a level, start your own game
+- [Getting started](docs/getting-started.md): make a game in the editor, or in Rust
+- [The Luau API](crates/ember-script/API.md): everything a script can call
 - [DESIGN.md](DESIGN.md): the engine's design
-- [Scene format](docs/scene-format.md): `.escene`, `.etileset`, `.esprites`
-- [The editor](docs/editor.md): docks, tile brush, instances, Play / Stop, shortcuts
+- [Scene format](docs/scene-format.md): `game.eproject`, `.escene`, `.etileset`, `.esprites`
+- [The editor](docs/editor.md): every tab, Play, export, shortcuts
 - [Web build](docs/web-build.md): building and shipping a game for the browser
 - [Design decisions](docs/decisions.md): the ADRs the code comments cite
 - [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md)

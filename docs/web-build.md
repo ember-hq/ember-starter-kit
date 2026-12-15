@@ -18,13 +18,32 @@ make web-serve    # http://localhost:8000
 | `index.html` | The page: a full-window canvas and the loader. From `games/moon-gate/web/index.html`. |
 | `moon-gate.wasm` | The game, a release build (made smaller with `wasm-opt -Oz` when it is installed). |
 | `mq_js_bundle.js` | macroquad's JS loader, for the exact macroquad version in `Cargo.lock`. |
-| `ember_storage.js` | A small plugin that lets `ember::stdlib::storage` save to `localStorage`. |
+| `ember_storage.js` | A small plugin that lets `ember::assets::storage` save to `localStorage`. |
 
 Serve the folder over HTTP: a page opened as a `file://` URL cannot load
 the `.wasm` file. After a rebuild, hard-reload the page
 (Ctrl+Shift+R, or ⌘⇧R on macOS) so the browser drops its cached copy.
 
-## Your own game on the web
+## A project folder on the web
+
+A game made in the editor has no crate of its own: `ember-player` runs it.
+Its web build needs the WASI SDK once, because Luau is C++ (macOS and
+Linux):
+
+```sh
+make setup                              # the wasm32 target
+make setup-wasi                         # the WASI SDK, in ~/.local
+make player-web PROJECT=path/to/my-game # target/player-web/my-game
+make player-serve PROJECT=path/to/my-game
+```
+
+Try it with `PROJECT=games/afterglow`.
+
+The folder holds the player, a page, and the game's own files, which the
+page downloads before it starts, showing how far it is. A browser needs support for WebAssembly
+exceptions to run scripts; current browsers have it.
+
+## Your own Rust game on the web
 
 1. **Keep native-only crates out of the web build.** Anything that cannot
    compile for `wasm32-unknown-unknown` goes in a native-only section:
@@ -54,7 +73,7 @@ asset folder next to the page, `--copy <file>` for extra files, `--out
 
 Almost nothing in the game's code:
 
-- **Saves**: `ember::stdlib::storage::Storage` writes a file per key
+- **Saves**: `ember::assets::storage::Storage` writes a file per key
   natively and `localStorage` on the web, with the same calls. Moon Gate's
   progress uses it.
 - **Time**: use the `dt` your nodes receive, or `ctx.time()`. Do not call

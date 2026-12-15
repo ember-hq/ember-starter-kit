@@ -1,0 +1,38 @@
+(
+    format: 1,
+    uid: "uid://transforms_fixture",
+    nodes: [
+        (
+            name: "Group",
+            class: "Node2D",
+            properties: {
+                "position": Vec2(100.0, 40.0),
+                "scale": Vec2(2.0, 2.0),
+            },
+        ),
+        (
+            name: "Crate",
+            class: "Block",
+            parent: ".",
+            properties: {
+                "position": Vec2(10.0, 10.0),
+                "size": Vec2(20.0, 20.0),
+            },
+            z: 1.0,
+        ),
+        (
+            name: "Board",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(16.0, 16.0),
+                "rows": Array([
+                    String("####"),
+                    String("#..#"),
+                    String("####"),
+                ]),
+                "tile_set": String("tiles.etileset"),
+            },
+        ),
+    ],
+)

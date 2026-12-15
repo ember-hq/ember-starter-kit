@@ -1,0 +1,65 @@
+(
+    format: 1,
+    uid: "uid://my_game_main",
+    nodes: [
+        (
+            name: "Main",
+            class: "Node2D",
+        ),
+        (
+            name: "Ground",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(16.0, 16.0),
+                "collision_layer": Int(1),
+                "position": Vec2(0.0, 64.0),
+                "rows": Array([
+                    String("...........................===.........."),
+                    String("........................................"),
+                    String("..................====.................."),
+                    String("........................................"),
+                    String("========......=========================="),
+                    String("########......##########################"),
+                    String("########################################"),
+                ]),
+                "tile_set": String("tiles/ground.etileset"),
+            },
+        ),
+        (
+            name: "Player",
+            class: "KinematicBody2D",
+            parent: ".",
+            script: "scripts/player.luau",
+            properties: {
+                "position": Vec2(48.0, 120.0),
+            },
+        ),
+        (
+            name: "Body",
+            class: "CollisionShape2D",
+            parent: "Player",
+            properties: {
+                "size": Vec2(12.0, 16.0),
+            },
+        ),
+        (
+            name: "Look",
+            class: "Shape2D",
+            parent: "Player",
+            properties: {
+                "color": Color(1.0, 0.62, 0.25, 1.0),
+                "size": Vec2(12.0, 16.0),
+            },
+        ),
+        (
+            name: "Camera2D",
+            class: "Camera2D",
+            parent: ".",
+            properties: {
+                "follow": String("../Player"),
+                "smoothing": Float(8.0),
+            },
+        ),
+    ],
+)

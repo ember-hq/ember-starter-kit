@@ -1,0 +1,12 @@
+(
+    format: 1,
+    name: "My Game",
+    slug: "my-game",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

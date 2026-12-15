@@ -54,8 +54,15 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - name: WASI SDK (Luau's C++)
+        run: scripts/setup-wasi.sh
       - run: games/moon-gate/tools/build-web.sh --no-opt
+      - run: scripts/build-player-web.sh games/afterglow --no-opt
       - uses: actions/upload-artifact@v4
         with:
           name: moon-gate-web
           path: games/moon-gate/dist/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: afterglow-web
+          path: target/player-web/afterglow

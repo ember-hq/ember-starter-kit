@@ -33,6 +33,8 @@ pub const STOP_RED: Color = rgb(0xC2, 0x44, 0x3C);
 /// The brand mark in the menu bar.
 pub const BRAND: Color = rgb(0xF2, 0x8C, 0x38);
 /// Behind a modal dialog.
+/// Errors (a script's compile error).
+pub const ERROR: Color = rgb(0xF0, 0x5A, 0x4E);
 pub const OVERLAY: Color = Color::new(0.0, 0.0, 0.0, 0.55);
 
 /// Row height of lists, menus and toolbar buttons.

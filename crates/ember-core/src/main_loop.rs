@@ -37,6 +37,20 @@ pub trait MainLoop {
     /// The window's size in pixels: once before the first `process`,
     /// then whenever it changes (ADR-041). Headless runs never call it.
     fn resize(&mut self, _width: f32, _height: f32) {}
+
+    /// Errors the game kept running past since the last call (a failing
+    /// script, ADR-068), for a runner to show where `eprintln!` reaches
+    /// no one: the web runner sends them to the browser console after
+    /// each frame. Native runs printed them already.
+    fn take_errors(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Like [`take_errors`](Self::take_errors), for mistakes that stop
+    /// nothing (a script's export hidden by a property of its node).
+    fn take_warnings(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Runs one frame of the fixed-step algorithm. Keeps the physics

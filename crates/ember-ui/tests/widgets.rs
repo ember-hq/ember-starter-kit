@@ -151,7 +151,9 @@ fn ui_root_registers_every_builtin() {
     assert!(reg.is_registered::<Stretch>());
     assert!(reg.is_registered::<TextInput>());
     assert!(reg.is_registered::<ScrollContainer>());
-    assert_eq!(reg.len(), 9);
+    assert!(reg.is_registered::<ProgressBar>());
+    assert!(reg.is_registered::<TextEdit>());
+    assert_eq!(reg.len(), 11);
 }
 
 #[test]
@@ -163,4 +165,101 @@ fn builders_set_names_and_anchors() {
     assert_eq!(l.name(), "ScoreLabel");
     assert_eq!(l.anchors(), Anchors::TOP_RIGHT);
     assert_eq!(l.base().offset, Vec2::new(-10.0, 10.0));
+}
+
+#[test]
+fn a_progress_bar_clamps_and_reports_its_ratio() {
+    let mut bar = ProgressBar::new(0.0, 50.0);
+    bar.set_value(20.0);
+    assert_eq!((bar.value(), bar.ratio()), (20.0, 0.4));
+    bar.set_value(80.0);
+    assert_eq!((bar.value(), bar.ratio()), (50.0, 1.0));
+    bar.set_value(-5.0);
+    assert_eq!(bar.value(), 0.0);
+    bar.set_value(f32::NAN);
+    assert_eq!(bar.value(), 0.0, "NaN is ignored");
+    // Three moves, three signals; setting the same value again is quiet.
+    bar.set_value(0.0);
+    assert_eq!(bar.base().queued_signals(), 3);
+    assert_eq!(ProgressBar::new(5.0, 5.0).with_value(5.0).ratio(), 0.0);
+}
+
+#[test]
+fn a_progress_bar_fills_in_its_direction() {
+    let rect = Rect::new(10.0, 20.0, 100.0, 40.0);
+    let fill = |d: FillDirection| {
+        ProgressBar::new(0.0, 4.0)
+            .with_value(1.0)
+            .with_direction(d)
+            .fill_rect(rect)
+    };
+    assert_eq!(
+        fill(FillDirection::LeftToRight),
+        Rect::new(10.0, 20.0, 25.0, 40.0)
+    );
+    assert_eq!(
+        fill(FillDirection::RightToLeft),
+        Rect::new(85.0, 20.0, 25.0, 40.0)
+    );
+    assert_eq!(
+        fill(FillDirection::TopToBottom),
+        Rect::new(10.0, 20.0, 100.0, 10.0)
+    );
+    assert_eq!(
+        fill(FillDirection::BottomToTop),
+        Rect::new(10.0, 50.0, 100.0, 10.0)
+    );
+}
+
+#[test]
+fn a_progress_bar_draws_from_the_theme_unless_told() {
+    let rect = Rect::new(0.0, 0.0, 200.0, 16.0);
+    let themed = placed(
+        ProgressBar::new(0.0, 1.0).with_value(0.5),
+        rect,
+        Theme::dark(),
+    );
+    assert_eq!(
+        draw(&themed),
+        vec![
+            RecordedCall::DrawRect {
+                rect,
+                color: Theme::dark().field_bg,
+                z: 0.0,
+            },
+            RecordedCall::DrawRect {
+                rect: Rect::new(0.0, 0.0, 100.0, 16.0),
+                color: Theme::dark().accent,
+                z: 0.0,
+            },
+        ]
+    );
+    let empty = placed(
+        ProgressBar::new(0.0, 1.0)
+            .with_fill(Color::GREEN)
+            .with_background(Color::BLACK)
+            .with_percent(),
+        rect,
+        Theme::dark(),
+    );
+    let calls = draw(&empty);
+    assert_eq!(
+        calls[0],
+        RecordedCall::DrawRect {
+            rect,
+            color: Color::BLACK,
+            z: 0.0,
+        }
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, RecordedCall::DrawRect { color, .. } if *color == Color::GREEN)),
+        "an empty bar draws no fill"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| matches!(c, RecordedCall::DrawText { text, .. } if text == "0%"))
+    );
 }

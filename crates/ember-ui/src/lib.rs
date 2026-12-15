@@ -26,18 +26,22 @@
 //! ember_ui::control_node!(Badge);
 //! ```
 
+mod classes;
 mod control;
 mod draw;
 mod focus;
 pub mod layout;
 mod measure;
+pub mod props;
 mod registry;
 mod root;
 mod route;
 mod signals;
+pub mod text;
 mod theme;
 pub mod widgets;
 
+pub use classes::{UI_CLASSES, register_classes};
 pub use control::{
     ChildLayout, Control, ControlBase, ControlExt, draw_control_after_children, draw_control_node,
 };
@@ -47,11 +51,13 @@ pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
 pub use registry::ControlRegistry;
 pub use root::UiRoot;
-pub use signals::{ButtonClicked, FocusChanged, TextChanged, TextSubmitted};
+pub use signals::{
+    ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
+};
 pub use theme::Theme;
 pub use widgets::{
-    Alignment, Button, ButtonState, ButtonStyle, Image, ImageMode, Label, Panel, ScrollContainer,
-    TextInput,
+    Alignment, Button, ButtonState, ButtonStyle, FillDirection, Image, ImageMode, Label, Panel,
+    ProgressBar, ScrollContainer, TextEdit, TextInput,
 };
 
 /// Draw layer of every UI node: above the game world.
@@ -60,7 +66,8 @@ pub const UI_Z: f32 = 100.0;
 /// Paths used by [`control_node!`]; not part of the public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use ember_scene::{DrawContext, Node};
+    pub use ember_core::math::Rect;
+    pub use ember_scene::{DrawContext, Node, NodeContext};
 }
 
 /// Implement `ember_scene::Node` for a control: UI z-layer, visibility from
@@ -85,6 +92,17 @@ macro_rules! control_node {
             fn draw_after_children(&self, ctx: &mut $crate::__private::DrawContext) {
                 $crate::draw_control_after_children(self, ctx);
             }
+            fn draws_with_children(&self) -> bool {
+                true
+            }
+            fn ready(&mut self, ctx: &mut $crate::__private::NodeContext) {
+                $crate::Control::control_ready(self, ctx);
+            }
+            /// Its laid-out rect: what the editor picks and outlines.
+            fn local_bounds(&self) -> Option<$crate::__private::Rect> {
+                let r = $crate::Control::base(self).rect;
+                (r.w > 0.0 || r.h > 0.0).then_some(r)
+            }
         }
     };
 }
@@ -92,9 +110,9 @@ macro_rules! control_node {
 pub mod prelude {
     pub use crate::{
         Alignment, Anchors, Button, ButtonClicked, ButtonState, ButtonStyle, ChildLayout, Control,
-        ControlBase, ControlExt, ControlRegistry, FocusChanged, FocusManager, HBox, Image,
-        ImageMode, Label, Margins, Measure, Panel, ScrollContainer, Stretch, StretchMode,
-        TextChanged, TextInput, TextSubmitted, Theme, UI_Z, UiDrawContext, UiRoot, VBox,
-        control_node,
+        ControlBase, ControlExt, ControlRegistry, FillDirection, FocusChanged, FocusManager, HBox,
+        Image, ImageMode, Label, Margins, Measure, Panel, ProgressBar, ScrollContainer, Stretch,
+        StretchMode, TextChanged, TextEdit, TextInput, TextSubmitted, Theme, UI_Z, UiDrawContext,
+        UiRoot, VBox, ValueChanged, control_node,
     };
 }

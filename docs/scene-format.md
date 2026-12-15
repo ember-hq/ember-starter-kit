@@ -1,17 +1,41 @@
 # Scene and data formats
 
 Ember's data files are [RON](https://github.com/ron-rs/ron) (Rusty Object
-Notation): readable, diff-friendly, and close to Rust's own syntax. There
-are three engine formats:
+Notation): readable, diff-friendly, and close to Rust's own syntax. The
+editor writes all of them. The engine's formats:
 
 | Extension | Holds | Loaded as |
 |---|---|---|
+| `game.eproject` | a game: its name, window, first scene and input | `Project` |
 | `.escene` | a tree of nodes | `PackedScene` |
 | `.etileset` | the tiles of a `TileMap` | `TileSet` |
 | `.esprites` | a sprite sheet and its animation clips | `SpriteFrames` |
 
 Input action maps are RON too (`actions.ron`, see [DESIGN.md](../DESIGN.md)
 section 5).
+
+## `game.eproject`
+
+The file that makes a folder a game. Paths are relative to that folder.
+
+```ron
+(
+    format: 1,
+    name: "My Game",
+    slug: "my-game",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)
+```
+
+`slug` names the folder the game's saves go to. `virtual_resolution` is
+optional: the game draws on a canvas of that size, scaled to the window.
 
 ## `.escene`
 
@@ -70,7 +94,8 @@ A scene file is a header and a list of nodes, parents first:
 | `parent` | Empty for the root. `"."` is the root; deeper nodes use a path of names from the root (`"Sprite"`, `"Board/Row"`). |
 | `properties` | Exported properties, by name. A property the file leaves out keeps the node's default. |
 | `visible` | Optional, `true` by default. `false` hides the node and its subtree. |
-| `z` | Optional, `0.0` by default. The draw layer. |
+| `z` | Optional, `0.0` by default. The draw layer, counted from the parent's. Lower draws first. |
+| `script` | Optional. The node's Luau script (`"scripts/player.luau"`). Its `export` values are set in `properties`. |
 | `groups` | Optional. Group names the node joins. |
 
 An entry has exactly one of `class` and `instance`.
@@ -89,6 +114,12 @@ this way:
     properties: { "position": Vec2(144.0, 256.0) },
 ),
 ```
+
+Keys in `properties` that the nested root does not have go to the script
+the nested scene gives it, so each copy can have its own `export` values.
+
+**Places.** A node that has a place takes `position`, `rotation` (radians)
+and `scale`, all relative to its parent.
 
 ### Values
 
@@ -149,7 +180,9 @@ A tile set names the characters of a `TileMap`. Moon Gate's
 |---|---|
 | `texture` | Optional. An atlas image (asset path). Without one, tiles are filled rectangles. |
 | `tile_size`, `spacing`, `margin` | The atlas grid, in pixels. |
-| `tiles` | One entry per tile: `symbol` (one printable, non-space character, unique), `name`, optional `atlas: (col, row)`, `color` (the fill, or a tint over the atlas cell). |
+| `tiles` | One entry per tile: `symbol` (one printable, non-space character, unique), `name`, optional `atlas: (col, row)`, `color` (the fill, or a tint over the atlas cell), `collides: false` for a tile that bodies pass through. |
+| `filter` | Optional: `Nearest` for pixel art, `Linear` by default. |
+| `autotile` | Optional. `Some((edges: "…", variants: […]))`: the 16 tiles for each case of the four neighbours, which the terrain brush uses. |
 
 A `TileMap` node has the properties `position`, `cell_size`, `tile_set`
 (the `.etileset` path) and `rows`, one string per row, a space for an

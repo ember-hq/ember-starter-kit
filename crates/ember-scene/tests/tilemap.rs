@@ -5,7 +5,7 @@ use ember_core::math::Rect;
 use ember_core::{ClassDB, Color};
 use ember_scene::prelude::*;
 use ember_scene::tiles::EMPTY;
-use ember_servers::{MockRenderer, RecordedCall, TextureId};
+use ember_servers::{MockRenderer, RecordedCall, RenderingServer, TextureId};
 use glam::Vec2;
 use std::sync::Arc;
 
@@ -22,6 +22,51 @@ fn solid_set() -> Arc<TileSet> {
 
 fn board() -> TileMap {
     TileMap::from_rows(&["####", "#..#", "####"], Vec2::splat(10.0))
+}
+
+// --- Transform (ADR-064) ---
+
+#[test]
+fn cell_helpers_follow_the_maps_scale_and_rotation() {
+    let mut m = board().at(Vec2::new(100.0, 50.0));
+    m.transform.scale = Vec2::splat(2.0);
+    assert_eq!(m.cell_to_world(1, 1), Vec2::new(120.0, 70.0));
+    assert_eq!(m.cell_rect(1, 1), Rect::new(120.0, 70.0, 20.0, 20.0));
+    assert_eq!(m.bounds(), Rect::new(100.0, 50.0, 80.0, 60.0));
+    assert_eq!(m.world_to_cell(Vec2::new(125.0, 75.0)), Some((1, 1)));
+    assert_eq!(m.local_cell_rect(1, 1), Rect::new(10.0, 10.0, 10.0, 10.0));
+    // A quarter turn: column 1 of row 0 lies below the origin.
+    m.transform.scale = Vec2::ONE;
+    m.transform.rotation = std::f32::consts::FRAC_PI_2;
+    let c = m.cell_center(1, 0);
+    assert!((c - Vec2::new(95.0, 65.0)).length() < 1e-4, "{c}");
+    assert_eq!(m.world_to_cell(c), Some((1, 0)));
+}
+
+#[test]
+fn a_tile_map_under_a_moved_parent_draws_with_it() {
+    let mut tree = NodeTree::with_root(Node2D::new().at(Vec2::new(0.0, 200.0)));
+    let root = tree.root().unwrap();
+    let set = Arc::new(TileSet::default().with_tile(Tile::solid('#', "wall", Color::WHITE)));
+    let map = tree.insert(
+        TileMap::from_rows(&["#"], Vec2::splat(10.0))
+            .with_tile_set(set)
+            .at(Vec2::new(5.0, 0.0)),
+    );
+    tree.attach(map, root).unwrap();
+    let mut render = MockRenderer::new();
+    render.begin_frame(Rect::new(0.0, 0.0, 800.0, 600.0));
+    tree.draw(&mut DrawContext::new(&mut render));
+    let rects: Vec<Rect> = render
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawRect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects, [Rect::new(5.0, 200.0, 10.0, 10.0)]);
+    assert_eq!(tree.global_position(map), Vec2::new(5.0, 200.0));
 }
 
 // --- Cells and rows ---
@@ -301,7 +346,7 @@ fn a_tile_map_loads_from_an_escene() {
     assert_eq!((map.width(), map.height()), (5, 3));
     assert_eq!(map.cell(2, 1), Some('L'));
     assert_eq!(map.cell_size, Vec2::splat(48.0));
-    assert_eq!(map.position, Vec2::new(16.0, 32.0));
+    assert_eq!(map.transform.position, Vec2::new(16.0, 32.0));
     assert_eq!(map.tile_set_path, "tiles/courtyard.etileset");
     assert_eq!(map.z(), -1.0);
 }
@@ -341,4 +386,99 @@ fn bad_rows_are_ignored_not_fatal() {
     assert_eq!(m.rows(), ["####", "#..#", "####"], "unchanged");
     assert!(!m.set_property("rows", &ember_core::Variant::String("##".into())));
     assert!(!m.set_property("nope", &ember_core::Variant::Nil));
+}
+
+// --- Autotile (ADR-079) ------------------------------------------------
+
+fn terrain() -> (TileSet, ember_scene::tiles::Autotile) {
+    let edges = "ABCDEFGHIJKLMNOP";
+    let mut set = TileSet::new();
+    for (i, s) in edges.chars().chain("QT#".chars()).enumerate() {
+        set = set.with_tile(Tile::atlas(s, &format!("t{i}"), i as u32, 0));
+    }
+    let rule = ember_scene::tiles::Autotile::new(edges)
+        .unwrap()
+        .with_variant('P', 'Q', 300)
+        .with_variant('O', 'T', 1000);
+    set.autotile = Some(rule.clone());
+    (set, rule)
+}
+
+#[test]
+fn terrain_takes_the_tile_its_neighbours_call_for() {
+    let (_, rule) = terrain();
+    let mut map = TileMap::new(5, 4, Vec2::splat(8.0));
+    map.set_cell(4, 0, Some('#'));
+    // A lone cell: mask 0.
+    assert_eq!(map.paint_terrain(&rule, 1, 1, true), [(1, 1)]);
+    assert_eq!(map.cell(1, 1), Some('A'));
+    // Its right neighbour: both re-picked (right 2, left 8).
+    map.paint_terrain(&rule, 2, 1, true);
+    assert_eq!((map.cell(1, 1), map.cell(2, 1)), (Some('C'), Some('I')));
+    // Below the first: up 1 for it, down 4 added to the first.
+    map.paint_terrain(&rule, 1, 2, true);
+    assert_eq!(map.cell(1, 1), Some('G'), "right + down = 6");
+    assert_eq!(map.cell(1, 2), Some('B'), "up = 1");
+    // Painting terrain on terrain changes nothing.
+    assert!(map.paint_terrain(&rule, 1, 2, true).is_empty());
+    // Erasing re-picks the neighbours; other tiles are left alone.
+    map.paint_terrain(&rule, 1, 1, false);
+    assert_eq!(map.cell(1, 1), None);
+    assert_eq!((map.cell(2, 1), map.cell(1, 2)), (Some('A'), Some('A')));
+    map.paint_terrain(&rule, 3, 0, true);
+    assert_eq!(
+        map.cell(4, 0),
+        Some('#'),
+        "not terrain: kept, not a neighbour"
+    );
+    assert_eq!(map.cell(3, 0), Some('A'));
+}
+
+#[test]
+fn variants_follow_the_cell_hash_and_files_keep_the_rule() {
+    let (set, rule) = terrain();
+    // A solid 6 x 6 block: inside cells are P (15) or its variant Q.
+    let mut map = TileMap::new(6, 6, Vec2::splat(8.0));
+    for r in 0..6 {
+        for c in 0..6 {
+            map.paint_terrain(&rule, c, r, true);
+        }
+    }
+    for r in 1..5 {
+        for c in 1..5 {
+            let want = if ember_scene::tiles::Autotile::hash(c, r) < 300 {
+                'Q'
+            } else {
+                'P'
+            };
+            assert_eq!(map.cell(c, r), Some(want), "({c}, {r})");
+        }
+    }
+    // The bottom row is mask 1|2|8 = 11 (L), the top row 14 (O) and its
+    // 1000-per-mille variant T takes all of them.
+    assert_eq!(map.cell(2, 5), Some('L'));
+    assert_eq!(map.cell(2, 0), Some('T'));
+    // Hashes as Afterglow's make_courses.py has them.
+    assert_eq!(
+        ember_scene::tiles::Autotile::hash(3, 7),
+        ((3 * 73856093) ^ (7 * 19349663)) % 1000
+    );
+
+    let text = set.to_ron();
+    assert!(text.contains("edges: \"ABCDEFGHIJKLMNOP\""), "{text}");
+    assert_eq!(TileSet::from_ron(&text).unwrap(), set);
+    let bad = text.replace("('O', 'T', 1000)", "('Z', 'T', 10)");
+    assert!(
+        TileSet::from_ron(&bad)
+            .unwrap_err()
+            .to_string()
+            .contains("`Z` is not an edge")
+    );
+    let short = text.replace("ABCDEFGHIJKLMNOP", "ABC");
+    assert!(
+        TileSet::from_ron(&short)
+            .unwrap_err()
+            .to_string()
+            .contains("16 symbols")
+    );
 }

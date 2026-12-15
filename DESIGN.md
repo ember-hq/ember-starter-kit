@@ -1,6 +1,6 @@
 # Ember's design
 
-How the engine is built, as of 0.2, and why. The short version: a game is a
+How the engine is built, as of 0.3, and why. The short version: a game is a
 tree of nodes; nodes talk through typed signals; everything the outside
 world provides (drawing, sound, physics, input) goes through a small set of
 server traits, so every game also runs headless in tests; scenes are RON
@@ -34,8 +34,6 @@ Code comments cite design decisions by number ("ADR-052"); the
 - 3D, or a second rendering backend (ADR-062).
 - Large-scale simulation of thousands of independent entities with an ECS.
   Many small things are one node that owns a `Vec` (section 2.5).
-- A scripting language. Games are Rust in 0.2; Lua is proposed for 0.3
-  (ADR-068).
 - Publishing on crates.io before the API settles.
 
 ## 2. The node tree
@@ -99,10 +97,15 @@ flowchart LR
   **`flush`** applies what callbacks asked for (spawns, despawns, groups,
   persistent nodes) and calls **`ready` bottom-up** on each new node, so a
   parent's `ready` sees its children ready (ADR-009).
-- **`draw`** is also top-down: each node draws, then its children, then
-  its `draw_after_children` (to close a clip or draw on top, ADR-035). A
-  hidden node hides its subtree. Lower `z` draws first; within one `z`,
-  draws keep their order.
+- **`draw`** visits every visible node by `z`, lowest first, wherever it is
+  in the tree; nodes of one `z` keep tree order (ADR-082). A child's `z`
+  counts from its parent's. A hidden node hides its subtree. A node that
+  opens a clip for its children and closes it in `draw_after_children`
+  (ADR-035) says so with `draws_with_children`, and its subtree stays
+  together.
+- **Places are local** (ADR-064): a node's position, rotation and scale are
+  relative to its parent, and the tree applies them before `draw`.
+- A paused tree runs only the nodes set to run `Always`.
 - Removing a node calls `finalize` on its subtree, bottom-up.
 
 A node is taken out of its slot while its own callback runs ("checked
@@ -182,7 +185,7 @@ Everything the outside world provides goes through a trait in
 |---|---|---|
 | `RenderingServer` | shapes, textures, text, fonts, z, camera, clip rects, texture filtering | `MockRenderer` records every call |
 | `AudioServer` | clips, play, loops, volume, stop | `MockAudio` |
-| `PhysicsServer` | shapes with collision masks, overlap queries, raycasts | `LinearPhysics`, the real one, needs no window |
+| `PhysicsServer` | local shapes placed at a centre, collision masks, overlap queries, raycasts (one narrow phase, ADR-066) | `LinearPhysics`, the real one, needs no window |
 
 Input is not a server: the backend fills an `Input` snapshot each frame
 (section 5).
@@ -310,16 +313,18 @@ fn main() {
 }
 ```
 
+- It also opens a **project** with no Rust at all, and edits its scenes,
+  scripts, sprites, tiles and settings (ADR-071 to ADR-079).
 - The **inspector** reads exported properties, so a new `#[export]` field
   appears with no editor code.
 - Every edit is a **command** that holds both states, so undo and redo are
   the same operation run either way (ADR-045).
 - The **tile brush** paints a `TileMap` with its tile set (ADR-055).
-- **Instances**: the Scenes tab lists the game's scenes, and Place drops
+- **Instances**: the Project tab lists the game's scenes, and Place drops
   one on the board; saving writes it back as an `instance:` entry
   (ADR-060).
-- **Play / Stop** (F5) runs the open scene in the preview, on a tree of its
-  own with the game's input actions; Stop leaves the document exactly as
+- **Play / Stop** (F5) runs the game in the preview, on a tree of its
+  own with its scripts and input actions; Stop leaves the document exactly as
   it was (ADR-056).
 - The scene is edited **in place**: it is a source file, and `git diff`
   shows what changed.
@@ -332,9 +337,10 @@ The same game builds for `wasm32-unknown-unknown` with no `wasm-bindgen`:
 macroquad's own JavaScript glue loads the `.wasm` file.
 `scripts/build-web.sh <crate>` builds it, copies the glue for the exact
 macroquad version in `Cargo.lock`, and adds `ember_storage.js`, a small
-plugin that lets `ember_stdlib::storage` save to `localStorage` (ADR-058).
+plugin that lets `ember_assets::storage` save to `localStorage` (ADR-058).
 Saves are the only platform difference a game sees: `Storage` writes files
-natively and `localStorage` on the web. See
+natively and `localStorage` on the web. A project folder builds with
+`scripts/build-player-web.sh`. See
 [docs/web-build.md](docs/web-build.md).
 
 ## 11. Testing
@@ -366,10 +372,15 @@ Two checks keep the design from eroding (`make gates`, part of `make ci`):
 
   | Layer | Crates |
   |---|---|
-  | 1 Core | `ember-core`, `ember-macros`, `ember-stdlib` |
+  | 1 Core | `ember-core`, `ember-macros` |
   | 2 Servers | `ember-servers`, `ember-input`, the two macroquad backends |
-  | 3 Scene | `ember-scene`, `ember-ui`, `ember-assets` |
-  | 4 Main | `ember`, `ember-editor` |
+  | 3 Scene | `ember-scene`, `ember-ui`, `ember-assets`, `ember-script` |
+  | 4 Main | `ember`, `ember-editor`, `ember-player` (through `ember` only) |
+
+  The same check holds every crate under `games/` to the facade: a game
+  depends on `ember` only, and on `ember-editor` only as a
+  dev-dependency (its `edit` example). And only `ember-script` may
+  depend on `mlua`, the Luau VM.
 
 - **Backend isolation** (`make macroquad`): only the two backend crates
   import macroquad or miniquad.
@@ -377,19 +388,25 @@ Two checks keep the design from eroding (`make gates`, part of `make ci`):
 Clippy runs with warnings as errors, and engine code does not panic on bad
 input: errors are values.
 
-## 13. What 0.3 changes
+## 13. Scripts
 
-0.3 is about making a whole game without leaving the editor. Proposed,
-not settled:
+A node can carry a **Luau script** (ADR-068). It follows the tree's rules:
+the script's `ready`, `process` and `physics_process` run right after the
+node's own, `self` is the node, and it calls down and signals up like a
+Rust node.
 
-- **A transform hierarchy**: positions become local to the parent.
-- **A built-in node library**: sprites, shapes, labels, cameras, timers,
-  audio players, physics bodies and areas, usable from the editor
-  (ADR-069). `ember-stdlib` folds into it.
-- **Projects**: a game becomes a folder with a project file, run by one
-  prebuilt `ember-player`, natively and on the web, with no compiler
-  needed to ship (ADR-067).
-- **Lua scripts on nodes**, following the same tree rules as Rust nodes
-  (ADR-068).
-- **An editor that makes a whole game**: new projects, scripts, and
-  everything above.
+- `export = { … }` declares fields the inspector shows and the scene saves.
+- Scripts are sandboxed: no files, no operating system. Saves go through
+  `storage`.
+- A failing script is reported once as `path:line: message` and stops; the
+  game goes on.
+- `ember-script` is the only crate that knows the VM. The tree sees a
+  `ScriptHost` trait, so a Rust game without scripts does not link Luau.
+
+## 14. Projects and the player
+
+A game can be a folder with a `game.eproject` (ADR-067). `ember-player` is
+one prebuilt program that runs any of them with the built-in nodes
+(ADR-069, ADR-070) and scripts, so shipping needs no compiler. A Rust game
+can be a project too, adding its own classes through
+`ember::ProjectRun`; Moon Gate is one.

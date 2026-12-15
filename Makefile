@@ -5,14 +5,15 @@ CARGO   ?= cargo
 PYTHON  ?= python3
 GAME    ?= moon-gate
 ENGINE  := ember-core ember-macros ember-servers ember-render-macroquad ember-audio-macroquad \
-           ember-input ember-scene ember-ui ember-assets ember-editor ember ember-stdlib
+           ember-input ember-scene ember-ui ember-assets ember-script ember-editor ember ember-player
 PORT    ?= 8000
+PROJECT ?= crates/ember-player/demo
 ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build run run-release example ui-demo edit \
+.PHONY: help setup setup-wasi start editor afterglow edit-afterglow script-api build run run-release example ui-demo edit \
         test test-engine test-crate test-game check fmt fmt-check layers macroquad gates ci \
-        doc web web-serve clean
+        doc web web-serve player player-web player-serve clean
 
 ## —— Help ———————————————————————————————————————————————————————————————
 help: ## Show this help
@@ -23,6 +24,9 @@ help: ## Show this help
 setup: ## Install clippy, rustfmt and the wasm32 target
 	rustup component add clippy rustfmt
 	rustup target add wasm32-unknown-unknown
+
+setup-wasi: ## Install the WASI SDK, for web builds of scripted games (~/.local)
+	scripts/setup-wasi.sh
 
 ## —— Build & run ————————————————————————————————————————————————————————
 build: ## Build everything
@@ -44,6 +48,20 @@ ui-demo: ## The UI demo (crates/ember/examples/ui_demo.rs)
 GAME_SCENE ?= $(firstword $(sort $(wildcard games/$(GAME)/scenes/levels/*.escene)) $(wildcard games/$(GAME)/scenes/*.escene))
 edit: ## Open a level in the editor (F5 plays it)
 	$(CARGO) run -p $(GAME) --example edit -- $(GAME_SCENE)
+
+start: ## The editor's start screen: New Game…, Open Game…
+	$(CARGO) run -p ember-editor
+
+# A copy of the player demo, so saving never edits the original.
+editor: ## Open the demo project in the editor
+	@[ -d target/editor/demo ] || { mkdir -p target/editor && cp -R crates/ember-player/demo target/editor/demo; }
+	$(CARGO) run -p ember-editor -- target/editor/demo
+
+afterglow: ## Play Afterglow (F1: dev panel; B in the hearth: the bench)
+	$(CARGO) run --release -p ember-player -- games/afterglow
+
+edit-afterglow: ## Open Afterglow in the editor (F5 plays it)
+	$(CARGO) run --release -p ember-editor -- games/afterglow
 
 ## —— Tests ——————————————————————————————————————————————————————————————
 test: ## Every test
@@ -82,12 +100,24 @@ ci: fmt-check check gates test ## What CI runs
 doc: ## Build and open the engine's API docs
 	$(CARGO) doc --no-deps $(ENGINE_FLAGS) --open
 
+script-api: ## Write the Luau API reference again (crates/ember-script/API.md)
+	EMBER_BLESS=1 $(CARGO) test -q -p ember --features script --test script_api
+
 ## —— Web ————————————————————————————————————————————————————————————————
 web: ## Build the game for the browser (games/<GAME>/dist/web)
 	cd games/$(GAME) && ./tools/build-web.sh
 
 web-serve: ## Serve the web build on http://localhost:$(PORT)
 	cd games/$(GAME)/dist/web && $(PYTHON) -m http.server $(PORT)
+
+player: ## Play a project folder with ember-player: make player PROJECT=<folder>
+	$(CARGO) run -p ember-player -- $(PROJECT)
+
+player-web: ## Build a project folder for the browser (target/player-web/<folder>)
+	scripts/build-player-web.sh $(PROJECT)
+
+player-serve: ## Serve that build on http://localhost:$(PORT)
+	cd target/player-web/$(notdir $(PROJECT)) && $(PYTHON) -m http.server $(PORT)
 
 clean: ## cargo clean
 	$(CARGO) clean

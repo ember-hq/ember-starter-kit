@@ -37,6 +37,8 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     /// What scene changes build with (ADR-054).
     classes: Option<Arc<ClassDB>>,
     assets: Option<Arc<AssetServer>>,
+    /// Runs the scripts attached to nodes (ADR-068).
+    scripts: Option<Box<dyn crate::script::ScriptHost>>,
     /// The last scene change that failed, until taken.
     scene_error: Option<SceneError>,
 }
@@ -57,6 +59,7 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             actions: None,
             classes: None,
             assets: None,
+            scripts: None,
             scene_error: None,
         }
     }
@@ -72,6 +75,14 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// "levels/2.escene")`, and `instance:` entries in a changed-to scene.
     pub fn with_assets(mut self, assets: impl Into<Arc<AssetServer>>) -> Self {
         self.assets = Some(assets.into());
+        self
+    }
+
+    /// The host that runs scripts attached to nodes (ADR-068), such as
+    /// `ember_script::LuaHost`. Without one, scripted nodes run as plain
+    /// nodes.
+    pub fn with_scripts(mut self, host: Box<dyn crate::script::ScriptHost>) -> Self {
+        self.scripts = Some(host);
         self
     }
 
@@ -92,6 +103,8 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: self.assets.as_deref(),
+            scripts: self.scripts.as_deref(),
         };
         let library = SceneLibrary::new(self.classes.as_deref(), self.assets.as_deref());
         if let Some(Err(e)) = self.tree.apply_scene_change(&mut servers, &library) {
@@ -201,6 +214,8 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: self.assets.as_deref(),
+            scripts: self.scripts.as_deref(),
         };
         self.tree.flush(&mut servers);
         self.apply_scene_change();
@@ -213,11 +228,23 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: self.assets.as_deref(),
+            scripts: self.scripts.as_deref(),
         };
         self.tree.process(&mut servers, dt);
         // The frame boundary: the new scene is readied before `draw`.
         self.apply_scene_change();
         !(self.quit || self.tree.quit_requested())
+    }
+
+    /// The tree's script errors (`NodeTree::take_script_errors`).
+    fn take_errors(&mut self) -> Vec<String> {
+        self.tree.take_script_errors()
+    }
+
+    /// The tree's script warnings (`NodeTree::take_script_warnings`).
+    fn take_warnings(&mut self) -> Vec<String> {
+        self.tree.take_script_warnings()
     }
 
     fn physics_process(&mut self, fixed_dt: f32) {
@@ -226,6 +253,8 @@ impl<R: RenderingServer, A: AudioServer> MainLoop for SceneLoop<R, A> {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: self.assets.as_deref(),
+            scripts: self.scripts.as_deref(),
         };
         self.tree.physics_process(&mut servers, fixed_dt);
     }

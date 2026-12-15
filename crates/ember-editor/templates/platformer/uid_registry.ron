@@ -1,0 +1,6 @@
+(
+    assets: {
+        "scripts/player.luau": "uid://player_8e34a",
+        "tiles/ground.etileset": "uid://ground_31792",
+    },
+)

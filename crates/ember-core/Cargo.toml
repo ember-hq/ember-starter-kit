@@ -11,3 +11,4 @@ publish.workspace = true
 glam.workspace = true
 serde.workspace = true
 ron.workspace = true
+dotenvy.workspace = true

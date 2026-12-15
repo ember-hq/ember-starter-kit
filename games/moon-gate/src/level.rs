@@ -18,7 +18,7 @@
 //! The edge of the board blocks like a wall. Stones and the spirit move;
 //! they live in [`crate::State`], everything else lives here.
 
-use ember::stdlib::Grid;
+use ember::core::Grid;
 use std::fmt;
 
 /// A board cell as `(col, row)`, row 0 at the top.

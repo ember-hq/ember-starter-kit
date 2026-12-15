@@ -1,0 +1,58 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_exit",
+    nodes: [
+        (
+            name: "Exit",
+            class: "Area2D",
+            script: "scripts/exit.luau",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(18.0, 28.0),
+            },
+        ),
+        (
+            name: "Glow",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(1.0, 0.55, 0.2, 0.1),
+                "position": Vec2(0.0, 4.0),
+                "radius": Float(20.0),
+                "shape": String("Circle"),
+                "z": Float(-1.0),
+            },
+        ),
+        (
+            name: "Look",
+            class: "AnimatedSprite",
+            parent: ".",
+            properties: {
+                "clip": String("open"),
+                "frames": String("sprites/door.esprites"),
+                "playing": Bool(true),
+                "position": Vec2(-16.0, -29.0),
+            },
+        ),
+        (
+            name: "Sign",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(0.75, 0.68, 0.62, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(0.0, -39.0),
+                "text": String("hearth"),
+            },
+        ),
+    ],
+)

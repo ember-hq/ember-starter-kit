@@ -1,0 +1,50 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_relic",
+    nodes: [
+        (
+            name: "Relic",
+            class: "Area2D",
+            script: "scripts/relic.luau",
+            properties: {
+                "collision_layer": Int(0),
+                "collision_mask": Int(4),
+            },
+        ),
+        (
+            name: "Zone",
+            class: "CollisionShape2D",
+            parent: ".",
+            properties: {
+                "size": Vec2(12.0, 14.0),
+            },
+        ),
+        (
+            name: "Look",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "texture": String("art/relic.png"),
+            },
+        ),
+        (
+            name: "Burst",
+            class: "Particles2D",
+            parent: ".",
+            properties: {
+                "amount": Int(24),
+                "color_end": Color(1.0, 0.5, 0.2, 0.0),
+                "color_start": Color(1.0, 0.9, 0.5, 1.0),
+                "emitting": Bool(false),
+                "lifetime": Float(0.8),
+                "one_shot": Bool(true),
+                "seed": Int(9),
+                "size": Float(1.0),
+                "speed_max": Float(60.0),
+                "speed_min": Float(20.0),
+                "spread": Float(180.0),
+            },
+        ),
+    ],
+)

@@ -5,12 +5,14 @@
 //! play, not the editor; the pointer reaches the game in canvas units
 //! and the game's action map resolves.
 
+mod nodes;
+
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
     EditorApp, EditorLayout, Toolbar, build_app_tree, canvas_input, panel, preview_camera,
 };
-use ember_editor::{Document, PlaySession, nodes};
+use ember_editor::{Document, PlaySession};
 use ember_input::{ActionMap, Input, InputSink, Key};
 use ember_macros::Node;
 use ember_scene::{ClassDbNodes, NodeContext, NodeId, PackedScene, SceneLoop};

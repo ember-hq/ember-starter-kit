@@ -38,7 +38,9 @@ impl<'a> SceneLibrary<'a> {
     }
 
     /// Build `scene` in `tree`, detached: with the `AssetServer` if there
-    /// is one (`instance:` entries resolve), else without.
+    /// is one (`instance:` entries resolve, and tile sets and sprite
+    /// frames named by path are attached, `attach_resources`), else
+    /// without.
     pub fn instantiate(
         &self,
         scene: &PackedScene,
@@ -46,7 +48,13 @@ impl<'a> SceneLibrary<'a> {
     ) -> Result<NodeId, SceneError> {
         let classes = self.classes()?;
         match self.assets {
-            Some(assets) => scene.instantiate_with(classes, assets, tree),
+            Some(assets) => {
+                let root = scene.instantiate_with(classes, assets, tree)?;
+                for failed in crate::attach_resources(tree, root, assets) {
+                    eprintln!("⚠️  scene change: {failed}");
+                }
+                Ok(root)
+            }
             None => scene.instantiate(classes, tree),
         }
     }

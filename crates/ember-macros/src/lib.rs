@@ -16,6 +16,10 @@
 //!   scene writer saves. Its type must implement
 //!   `ember_core::VariantValue`. `#[export(skip)]` is the same as no
 //!   attribute (ADR-037).
+//! - `#[transform]` — a field attribute read by `#[derive(Node)]` on one
+//!   `Transform2D` field: the node gets a place in the hierarchy
+//!   (`NodeName::transform`), saved as `position`, `rotation` and
+//!   `scale` (ADR-064).
 
 use proc_macro::TokenStream;
 
@@ -30,7 +34,7 @@ mod node;
 /// - A field `name: String` in the struct
 ///
 /// See ADR-019.
-#[proc_macro_derive(Node, attributes(class_name, export))]
+#[proc_macro_derive(Node, attributes(class_name, export, transform))]
 pub fn derive_node(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     match node::derive(input) {

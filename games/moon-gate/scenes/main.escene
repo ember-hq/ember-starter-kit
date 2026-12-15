@@ -1,0 +1,10 @@
+(
+    format: 1,
+    uid: "uid://moon_gate_main",
+    nodes: [
+        (
+            name: "Title",
+            class: "Title",
+        ),
+    ],
+)

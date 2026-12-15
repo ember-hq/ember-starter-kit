@@ -24,6 +24,13 @@ pub enum RecordedCall {
         effective: Rect,
     },
     PopClipRect,
+    /// A node transform that does not fold into a camera (rotation,
+    /// non-uniform or negative scale; ADR-064): the full transform in
+    /// effect after the push. Draws until the matching pop are recorded
+    /// in local coordinates.
+    PushTransform(glam::Affine2),
+    /// Closes a [`PushTransform`](Self::PushTransform).
+    PopTransform,
     DrawRect {
         rect: Rect,
         color: Color,
@@ -74,6 +81,12 @@ pub enum RecordedCall {
         center: Vec2,
         radius: f32,
         color: Color,
+        z: f32,
+    },
+    /// One [`draw_circles`](RenderingServer::draw_circles) batch, each
+    /// circle in screen space.
+    DrawCircles {
+        circles: Vec<Circle>,
         z: f32,
     },
     DrawCircleOutline {
@@ -138,6 +151,7 @@ pub struct MockRenderer {
     capabilities: HashSet<RenderFeature>,
     in_frame: bool,
     clip: ClipStack,
+    transforms: TransformStack,
     /// Fixed text width returned by `measure_text`, scaled by `size`.
     pub text_width_per_size: f32,
     /// Fixed text height returned by `measure_text`, scaled by `size`.
@@ -172,6 +186,21 @@ impl MockRenderer {
     pub fn assert_frame_closed(&self) {
         assert!(!self.in_frame, "end_frame was never called");
     }
+
+    /// How draws are mapped before they are recorded: a foldable node
+    /// transform (translation + uniform scale) is applied, so tests read
+    /// where things land; anything else records local coordinates.
+    fn local_map(&self) -> Camera2d {
+        Camera2d::IDENTITY
+            .folded(self.transforms.current())
+            .unwrap_or(Camera2d::IDENTITY)
+    }
+
+    fn folds(&self) -> bool {
+        Camera2d::IDENTITY
+            .folded(self.transforms.current())
+            .is_some()
+    }
 }
 
 impl RenderingServer for MockRenderer {
@@ -180,6 +209,7 @@ impl RenderingServer for MockRenderer {
         self.viewport = viewport;
         self.in_frame = true;
         self.clip.clear();
+        self.transforms.clear();
     }
 
     fn end_frame(&mut self) {
@@ -228,7 +258,32 @@ impl RenderingServer for MockRenderer {
         self.clip.current()
     }
 
+    fn push_transform(&mut self, t: glam::Affine2) {
+        self.transforms.push(t);
+        if !self.folds() {
+            self.calls
+                .push(RecordedCall::PushTransform(self.transforms.current()));
+        }
+    }
+
+    fn pop_transform(&mut self) {
+        if self.transforms.depth() == 0 {
+            return;
+        }
+        let recorded = !self.folds();
+        self.transforms.pop();
+        if recorded {
+            self.calls.push(RecordedCall::PopTransform);
+        }
+    }
+
+    fn transform(&self) -> glam::Affine2 {
+        self.transforms.current()
+    }
+
     fn draw_rect(&mut self, rect: Rect, color: Color) {
+        let m = self.local_map();
+        let rect = m.rect_to_screen(rect);
         self.calls.push(RecordedCall::DrawRect {
             rect,
             color,
@@ -237,6 +292,9 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
+        let m = self.local_map();
+        let rect = m.rect_to_screen(rect);
+        let thickness = m.length(thickness);
         self.calls.push(RecordedCall::DrawRectOutline {
             rect,
             thickness,
@@ -246,6 +304,8 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
+        let m = self.local_map();
+        let rect = m.rect_to_screen(rect);
         self.calls.push(RecordedCall::DrawRectRotated {
             rect,
             rotation: rotation_radians,
@@ -255,6 +315,9 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_circle(&mut self, center: Vec2, radius: f32, color: Color) {
+        let m = self.local_map();
+        let center = m.world_to_screen(center);
+        let radius = m.length(radius);
         self.calls.push(RecordedCall::DrawCircle {
             center,
             radius,
@@ -263,7 +326,26 @@ impl RenderingServer for MockRenderer {
         });
     }
 
+    fn draw_circles(&mut self, circles: &[Circle]) {
+        if circles.is_empty() {
+            return;
+        }
+        let m = self.local_map();
+        let circles = circles
+            .iter()
+            .map(|c| Circle::new(m.world_to_screen(c.center), m.length(c.radius), c.color))
+            .collect();
+        self.calls.push(RecordedCall::DrawCircles {
+            circles,
+            z: self.current_z,
+        });
+    }
+
     fn draw_circle_outline(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color) {
+        let m = self.local_map();
+        let center = m.world_to_screen(center);
+        let radius = m.length(radius);
+        let thickness = m.length(thickness);
         self.calls.push(RecordedCall::DrawCircleOutline {
             center,
             radius,
@@ -281,6 +363,9 @@ impl RenderingServer for MockRenderer {
         rotation: f32,
         color: Color,
     ) {
+        let m = self.local_map();
+        let center = m.world_to_screen(center);
+        let radius = m.length(radius);
         let z = self.current_z;
         self.calls.push(RecordedCall::DrawRegularPolygon {
             center,
@@ -302,6 +387,10 @@ impl RenderingServer for MockRenderer {
         thickness: f32,
         color: Color,
     ) {
+        let m = self.local_map();
+        let center = m.world_to_screen(center);
+        let radius = m.length(radius);
+        let thickness = m.length(thickness);
         let z = self.current_z;
         self.calls.push(RecordedCall::DrawRegularPolygon {
             center,
@@ -324,6 +413,10 @@ impl RenderingServer for MockRenderer {
         segments: u8,
         color: Color,
     ) {
+        let m = self.local_map();
+        let center = m.world_to_screen(center);
+        let radius = m.length(radius);
+        let thickness = m.length(thickness);
         let z = self.current_z;
         self.calls.push(RecordedCall::DrawArc {
             center,
@@ -338,6 +431,9 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_ellipse(&mut self, center: Vec2, radii: Vec2, rotation: f32, color: Color) {
+        let m = self.local_map();
+        let center = m.world_to_screen(center);
+        let radii = radii * m.zoom;
         let z = self.current_z;
         self.calls.push(RecordedCall::DrawEllipse {
             center,
@@ -357,6 +453,10 @@ impl RenderingServer for MockRenderer {
         thickness: f32,
         color: Color,
     ) {
+        let m = self.local_map();
+        let center = m.world_to_screen(center);
+        let radii = radii * m.zoom;
+        let thickness = m.length(thickness);
         let z = self.current_z;
         self.calls.push(RecordedCall::DrawEllipse {
             center,
@@ -369,6 +469,9 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_line(&mut self, a: Vec2, b: Vec2, thickness: f32, color: Color) {
+        let m = self.local_map();
+        let (a, b) = (m.world_to_screen(a), m.world_to_screen(b));
+        let thickness = m.length(thickness);
         self.calls.push(RecordedCall::DrawLine {
             a,
             b,
@@ -379,6 +482,12 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
+        let m = self.local_map();
+        let (a, b, c) = (
+            m.world_to_screen(a),
+            m.world_to_screen(b),
+            m.world_to_screen(c),
+        );
         self.calls.push(RecordedCall::DrawTriangle {
             a,
             b,
@@ -389,6 +498,8 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
+        let m = self.local_map();
+        let dst = m.rect_to_screen(dst);
         self.calls.push(RecordedCall::DrawSprite {
             texture,
             dst,
@@ -399,6 +510,9 @@ impl RenderingServer for MockRenderer {
     }
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
+        let m = self.local_map();
+        let pos = m.world_to_screen(pos);
+        let size = m.length(size);
         self.calls.push(RecordedCall::DrawText {
             text: text.into(),
             pos,
@@ -416,6 +530,9 @@ impl RenderingServer for MockRenderer {
         size: f32,
         color: Color,
     ) {
+        let m = self.local_map();
+        let pos = m.world_to_screen(pos);
+        let size = m.length(size);
         self.calls.push(RecordedCall::DrawTextWithFont {
             font,
             text: text.into(),
@@ -490,6 +607,10 @@ pub enum RecordedAudioCall {
         clip: AudioClipId,
         volume: f32,
         sound: SoundId,
+    },
+    SetVolume {
+        sound: SoundId,
+        volume: f32,
     },
     Stop(SoundId),
     StopAll,
@@ -577,6 +698,13 @@ impl crate::AudioServer for MockAudio {
 
     fn is_clip_ready(&self, clip: AudioClipId) -> bool {
         !self.decoding.contains(&clip)
+    }
+
+    fn set_volume(&mut self, sound: SoundId, volume: f32) {
+        self.calls.push(RecordedAudioCall::SetVolume {
+            sound,
+            volume: volume.clamp(0.0, 1.0),
+        });
     }
 
     fn stop(&mut self, sound: SoundId) {

@@ -4,6 +4,7 @@
 use crate::scene_change::{SceneChange, SceneLibrary};
 use crate::signal::ScopedConnection;
 use crate::{Node, NodeId, NodeTree, SceneError, Signal};
+use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_input::Input;
 use ember_servers::{AudioServer, Camera2d, PhysicsServer, RenderingServer};
@@ -15,7 +16,17 @@ pub struct Servers<'a> {
     pub audio: &'a mut dyn AudioServer,
     pub physics: &'a mut dyn PhysicsServer,
     pub input: &'a Input,
+    /// What nodes load their textures, fonts and sounds through in
+    /// `ready` (ADR-069). `None` for a game that loads its own.
+    pub assets: Option<&'a AssetServer>,
+    /// Runs the scripts attached to nodes (ADR-068). `None`: scripted
+    /// nodes run as plain nodes.
+    pub scripts: Option<&'a dyn crate::script::ScriptHost>,
 }
+
+/// How deep under the root [`NodeContext::spawn_scene`] still spawns: a
+/// scene that spawns itself under itself has no end.
+const MAX_SPAWN_DEPTH: usize = 128;
 
 /// Everything a node may touch during `ready`, `process` and
 /// `physics_process`. A reborrow of the loop's state; never stored.
@@ -28,6 +39,8 @@ pub struct NodeContext<'a> {
     audio: &'a mut dyn AudioServer,
     physics: &'a mut dyn PhysicsServer,
     input: &'a Input,
+    assets: Option<&'a AssetServer>,
+    scripts: Option<&'a dyn crate::script::ScriptHost>,
     current: NodeId,
     delta: f32,
 }
@@ -45,6 +58,8 @@ impl<'a> NodeContext<'a> {
             audio: &mut *servers.audio,
             physics: &mut *servers.physics,
             input: servers.input,
+            assets: servers.assets,
+            scripts: servers.scripts,
             current,
             delta,
         }
@@ -103,12 +118,20 @@ impl<'a> NodeContext<'a> {
             .map_or(self.input.mouse_pos, |t| t.position)
     }
 
-    /// [`pointer`](Self::pointer) in world space, through
-    /// [`camera`](Self::camera). A game with a world camera sets it
+    /// [`pointer`](Self::pointer) in world space: through the tree's
+    /// view when a `Camera2D` set one (`NodeTree::view`), else through
+    /// [`camera`](Self::camera). A game with its own world camera sets it
     /// (`ctx.render().set_camera`) before reading this, so hit tests
     /// and drawing agree on the same transform.
     pub fn pointer_world(&self) -> Vec2 {
-        self.camera().screen_to_world(self.pointer())
+        match self.tree.view() {
+            Some(view) => {
+                let canvas = self.viewport();
+                view.camera(Vec2::new(canvas.w, canvas.h))
+                    .screen_to_world(self.pointer())
+            }
+            None => self.camera().screen_to_world(self.pointer()),
+        }
     }
 
     // --- Servers ---
@@ -121,12 +144,60 @@ impl<'a> NodeContext<'a> {
         &mut *self.audio
     }
 
+    /// Stop `sound` when the current node leaves the tree
+    /// (`NodeTree::own_sound`).
+    pub fn own_sound(&mut self, sound: ember_servers::SoundId) {
+        self.tree.own_sound(self.current, sound);
+    }
+
+    /// Untie a sound [`own_sound`](Self::own_sound) tied.
+    pub fn release_sound(&mut self, sound: ember_servers::SoundId) {
+        self.tree.release_sound(self.current, sound);
+    }
+
     pub fn physics(&mut self) -> &mut dyn PhysicsServer {
         &mut *self.physics
     }
 
+    /// Run `move_and_slide` on the `KinematicBody2D` at `body` (ADR-070)
+    /// with this step's `dt`: what a controller node calls on the body it
+    /// drives. `None` if `body` is not a live `KinematicBody2D`, or is
+    /// the node whose callback is running (it calls
+    /// [`KinematicBody2D::move_and_slide`](crate::KinematicBody2D::move_and_slide)
+    /// on itself); else whether it hit anything.
+    pub fn move_and_slide(&mut self, body: NodeId) -> Option<bool> {
+        let mut moved = self.tree.get_as::<crate::KinematicBody2D>(body)?.clone();
+        let hit = crate::physics_world::slide(
+            self.tree,
+            &mut *self.physics,
+            body,
+            &mut moved,
+            self.delta,
+        );
+        *self.tree.get_as_mut::<crate::KinematicBody2D>(body)? = moved;
+        Some(hit)
+    }
+
+    /// [`KinematicBody2D::move_and_slide`](crate::KinematicBody2D::move_and_slide)
+    /// for a body that is `id` (checked out or not).
+    pub(crate) fn slide_body(&mut self, id: NodeId, body: &mut crate::KinematicBody2D) -> bool {
+        crate::physics_world::slide(self.tree, &mut *self.physics, id, body, self.delta)
+    }
+
     pub fn input(&self) -> &Input {
         self.input
+    }
+
+    /// The loop's `AssetServer` (`SceneLoop::with_assets`), if it has
+    /// one. Library nodes load what they name through it in `ready`.
+    pub fn assets(&self) -> Option<&'a AssetServer> {
+        self.assets
+    }
+
+    /// The loop's script host (`SceneLoop::with_scripts`, ADR-068), if it
+    /// has one.
+    pub fn scripts(&self) -> Option<&'a dyn crate::script::ScriptHost> {
+        self.scripts
     }
 
     // --- Tree ---
@@ -278,6 +349,78 @@ impl<'a> NodeContext<'a> {
         self.tree.disconnect::<T>(target);
     }
 
+    // --- Scripts (ADR-068) ---
+
+    /// Run `target`'s script function `method` with `args`, now: what a
+    /// signal connected to a script method does. Its first result, or
+    /// `None` if it did not run: no host, `target` has no live script
+    /// instance (or a failed one), or the method failed (reported, and
+    /// the script stops). A `target` whose own callback is running
+    /// (checked out, as the current node is) gets the call at the end
+    /// of the pass instead, and this returns `None`.
+    pub fn call_script(
+        &mut self,
+        target: NodeId,
+        method: &str,
+        args: Vec<crate::script::ScriptArg>,
+    ) -> Option<ember_core::Variant> {
+        let host = self.scripts?;
+        let instance = self.tree.live_instance(target)?;
+        let Some(mut node) = self.tree.check_out(target) else {
+            if self.tree.contains(target) || self.tree.is_allocated(target) {
+                let method = method.to_string();
+                self.tree.queue_emit(Box::new(move |ctx| {
+                    ctx.call_script(target, &method, args);
+                }));
+            }
+            return None;
+        };
+        let outer = self.current;
+        self.current = target;
+        let result = host.call_method(instance, method, &args, node.as_mut(), self);
+        self.current = outer;
+        self.tree.check_in(target, node);
+        match result {
+            Ok(v) => Some(v),
+            Err(message) => {
+                self.tree.script_failed(target, message);
+                None
+            }
+        }
+    }
+
+    /// Instantiate the scene at `path` (through the `AssetServer`, with
+    /// `classes`) under `parent`, now: its nodes are in the tree at
+    /// once, readied at the end of the pass. The new root's id.
+    pub fn spawn_scene(
+        &mut self,
+        classes: &ember_core::ClassDB,
+        path: &str,
+        parent: NodeId,
+    ) -> Result<NodeId, SceneError> {
+        let assets = self.assets.ok_or_else(|| {
+            SceneError::Asset(format!("{path}: no AssetServer to load the scene with"))
+        })?;
+        let mut depth = 0;
+        let mut above = Some(parent);
+        while let Some(id) = above {
+            depth += 1;
+            above = self.tree.parent(id);
+        }
+        if depth > MAX_SPAWN_DEPTH {
+            return Err(SceneError::InstanceCycle(format!(
+                "{path} spawned {depth} nodes deep: does its `ready` spawn it again?"
+            )));
+        }
+        let library = crate::SceneLibrary::new(Some(classes), Some(assets));
+        let root = library.instantiate_path(path, self.tree)?;
+        if let Err(e) = self.tree.attach(root, parent) {
+            self.tree.remove(root);
+            return Err(e);
+        }
+        Ok(root)
+    }
+
     // --- Deferred structure changes ---
 
     /// Queue `node` for insertion. The id is valid immediately, but the
@@ -324,6 +467,9 @@ impl<'a> NodeContext<'a> {
 pub struct DrawContext<'a> {
     rendering: &'a mut dyn RenderingServer,
     time: f64,
+    /// The camera before the tree's view was applied, and with it.
+    screen: Option<Camera2d>,
+    world: Option<Camera2d>,
 }
 
 impl<'a> DrawContext<'a> {
@@ -331,6 +477,37 @@ impl<'a> DrawContext<'a> {
         Self {
             rendering,
             time: 0.0,
+            screen: None,
+            world: None,
+        }
+    }
+
+    /// Set by `NodeTree::draw` when a `Camera2D` gave the tree a view.
+    pub(crate) fn set_cameras(&mut self, screen: Camera2d, world: Camera2d) {
+        self.screen = Some(screen);
+        self.world = Some(world);
+    }
+
+    pub(crate) fn clear_cameras(&mut self) {
+        self.screen = None;
+        self.world = None;
+    }
+
+    /// Draw in screen space (the canvas, ignoring a `Camera2D`) until
+    /// [`leave_screen_space`](Self::leave_screen_space): for a HUD under
+    /// a moving camera (`UiRoot` does this). Nothing changes when the
+    /// tree has no view.
+    pub fn enter_screen_space(&mut self) {
+        if let Some(screen) = self.screen {
+            self.rendering.set_camera(screen);
+        }
+    }
+
+    /// Back to the world camera after
+    /// [`enter_screen_space`](Self::enter_screen_space).
+    pub fn leave_screen_space(&mut self) {
+        if let Some(world) = self.world {
+            self.rendering.set_camera(world);
         }
     }
 

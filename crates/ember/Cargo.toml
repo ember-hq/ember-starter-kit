@@ -17,8 +17,13 @@ ember-input.workspace = true
 ember-render-macroquad.workspace = true
 ember-audio-macroquad.workspace = true
 ember-macros.workspace = true
-ember-stdlib.workspace = true
 glam.workspace = true
+ember-script = { workspace = true, optional = true }
+
+[features]
+# Luau scripts attached to nodes (ADR-068): projects' `script:` entries
+# run. Off by default; `ember-player` turns it on.
+script = ["dep:ember-script"]
 
 # Run hello_scene's headless tests with the workspace.
 [[example]]

@@ -159,3 +159,29 @@ fn context_queries_include_the_root_and_handle_no_root() {
     t.process(&mut h.servers(), 0.016);
     assert_eq!(found.lock().unwrap().as_slice(), [1]);
 }
+
+#[test]
+fn a_path_through_the_running_node_still_resolves() {
+    // A signal handler run from a node's own callback finds nodes under
+    // it by path (the node is checked out meanwhile, v0.3 U4).
+    let found = Arc::new(Mutex::new(None));
+    let f = found.clone();
+    let mut tree = NodeTree::with_root(Node2D::new().named("Main"));
+    let root = tree.root().unwrap();
+    let menu = tree.insert(common::Script::new("Menu", move |ctx| {
+        let me = ctx.current_id();
+        let root = ctx.tree().root().unwrap();
+        let by_path = ctx.tree().find(root, "Menu/Label");
+        let below = ctx.tree().find(me, "Label");
+        *f.lock().unwrap() = Some((by_path, below));
+    }));
+    tree.attach(menu, root).unwrap();
+    let label = tree.insert(Node2D::new().named("Label"));
+    tree.attach(label, menu).unwrap();
+    let mut h = common::Harness::new();
+    tree.flush(&mut h.servers());
+    tree.process(&mut h.servers(), 0.1);
+    assert_eq!(*found.lock().unwrap(), Some((Some(label), Some(label))));
+    // Back in: the name is the node's own again.
+    assert_eq!(tree.find(root, "Menu/Label"), Some(label));
+}

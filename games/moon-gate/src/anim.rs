@@ -21,7 +21,7 @@
 use crate::level::Cell;
 use crate::rules::Event;
 use ember::prelude::Vec2;
-use ember::stdlib::tween::{Ease, Tween};
+use ember::scene::tween::{Ease, Tween};
 
 /// Seconds for a slide of `cells` cells.
 pub fn slide_duration(cells: usize) -> f32 {
@@ -295,7 +295,7 @@ impl Motion {
 }
 
 /// The latest tween that has started (past its delay).
-fn started<T: ember::stdlib::tween::Lerp>(tweens: &[Tween<T>]) -> Option<&Tween<T>> {
+fn started<T: ember::scene::tween::Lerp>(tweens: &[Tween<T>]) -> Option<&Tween<T>> {
     tweens.iter().rev().find(|t| t.elapsed() >= t.delay)
 }
 

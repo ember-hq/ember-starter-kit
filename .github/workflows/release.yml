@@ -1,5 +1,5 @@
-# On a version tag (v0.2.1, v0.3.0-rc.1, ...): builds Moon Gate for
-# Linux, macOS and Windows and for the web, and attaches the zips to a
+# On a version tag (v0.2.1, v0.3.0-rc.1, ...): builds Moon Gate
+# and Afterglow for Linux, macOS and Windows and for the web, and attaches the zips to a
 # draft GitHub Release. Publish the draft by hand; publishing also runs
 # the Pages workflow.
 name: Release
@@ -16,14 +16,14 @@ env:
 
 jobs:
   native:
-    name: Moon Gate (${{ matrix.name }})
+    name: Games (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux, bin: moon-gate }
-          - { os: macos-latest, name: macos, bin: moon-gate }
-          - { os: windows-latest, name: windows, bin: moon-gate.exe }
+          - { os: ubuntu-latest, name: linux, exe: "" }
+          - { os: macos-latest, name: macos, exe: "" }
+          - { os: windows-latest, name: windows, exe: ".exe" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -32,25 +32,34 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked -p moon-gate
+      - run: cargo build --release --locked -p moon-gate -p ember-player
       - name: Zip
         shell: bash
         run: |
-          dir="moon-gate-${GITHUB_REF_NAME}-${{ matrix.name }}"
-          mkdir "$dir"
-          cp "target/release/${{ matrix.bin }}" LICENSE-MIT LICENSE-APACHE "$dir/"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            7z a "$dir.zip" "$dir" > /dev/null
-          else
-            zip -qr "$dir.zip" "$dir"
-          fi
+          pack() {
+            cp LICENSE-MIT LICENSE-APACHE "$1/"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              7z a "$1.zip" "$1" > /dev/null
+            else
+              zip -qr "$1.zip" "$1"
+            fi
+          }
+          suffix="${GITHUB_REF_NAME}-${{ matrix.name }}"
+          mkdir "moon-gate-$suffix" "afterglow-$suffix"
+          cp "target/release/moon-gate${{ matrix.exe }}" "moon-gate-$suffix/"
+          pack "moon-gate-$suffix"
+          # A project folder: the player, named for the game, with the
+          # folder beside it as game/ (what the editor's export makes).
+          cp "target/release/ember-player${{ matrix.exe }}" "afterglow-$suffix/afterglow${{ matrix.exe }}"
+          cp -R games/afterglow "afterglow-$suffix/game"
+          pack "afterglow-$suffix"
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.name }}
-          path: moon-gate-*.zip
+          path: "*-${{ matrix.name }}.zip"
 
   web:
-    name: Moon Gate (web)
+    name: Games (web)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,13 +69,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: binaryen (wasm-opt)
         run: sudo apt-get update && sudo apt-get install -y binaryen
+      - name: WASI SDK (Luau's C++)
+        run: scripts/setup-wasi.sh
       - run: games/moon-gate/tools/build-web.sh
+      - run: scripts/build-player-web.sh games/afterglow
       - name: Zip
-        run: cd games/moon-gate/dist/web && zip -qr "$GITHUB_WORKSPACE/moon-gate-${GITHUB_REF_NAME}-web.zip" .
+        run: |
+          (cd games/moon-gate/dist/web && zip -qr "$GITHUB_WORKSPACE/moon-gate-${GITHUB_REF_NAME}-web.zip" .)
+          (cd target/player-web/afterglow && zip -qr "$GITHUB_WORKSPACE/afterglow-${GITHUB_REF_NAME}-web.zip" .)
       - uses: actions/upload-artifact@v4
         with:
           name: web
-          path: moon-gate-*.zip
+          path: "*-web.zip"
 
   release:
     needs: [native, web]

@@ -45,7 +45,34 @@ impl Default for Stretch {
     }
 }
 
-crate::widgets::ui_object!(Stretch, "Stretch");
+crate::widgets::ui_object!(Stretch, "Stretch", ["mode", "padding"]);
+
+const MODES: &[(&str, StretchMode)] = &[("fill", StretchMode::Fill), ("fit", StretchMode::Fit)];
+
+impl Stretch {
+    fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+        use crate::props::*;
+        Some(match key {
+            "mode" => named(self.mode, MODES),
+            "padding" => margins_value(self.padding),
+            _ => return None,
+        })
+    }
+    fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+        use crate::props::*;
+        match key {
+            "mode" => put_named(&mut self.mode, v, MODES),
+            "padding" => margins_from(v).map(|m| self.padding = m).is_some(),
+            _ => false,
+        }
+    }
+    fn own_hint(&self, key: &str) -> ember_scene::PropertyHint {
+        match key {
+            "mode" => ember_scene::PropertyHint::Enum(&["fill", "fit"]),
+            _ => ember_scene::PropertyHint::None,
+        }
+    }
+}
 
 impl Control for Stretch {
     fn base(&self) -> &ControlBase {

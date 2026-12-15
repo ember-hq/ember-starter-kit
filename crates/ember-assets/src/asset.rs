@@ -40,7 +40,7 @@ pub struct Texture {
     pub height: u32,
 }
 
-fn decode_png(bytes: &[u8]) -> Result<Image, AssetError> {
+pub(crate) fn decode_png(bytes: &[u8]) -> Result<Image, AssetError> {
     let mut decoder = png::Decoder::new(bytes);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder

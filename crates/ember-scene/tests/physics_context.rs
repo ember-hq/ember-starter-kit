@@ -1,5 +1,5 @@
 use ember_core::MainLoop;
-use ember_core::math::{Aabb, Rect};
+use ember_core::math::Rect;
 use ember_scene::prelude::*;
 use ember_servers::{CollisionMask, MockAudio, MockRenderer, PhysicsShape};
 use glam::Vec2;
@@ -37,9 +37,11 @@ impl Node for Sensor {
         true
     }
     fn ready(&mut self, ctx: &mut NodeContext) {
-        let wall = Aabb::from_center_half(Vec2::new(10.0, 0.0), Vec2::new(1.0, 5.0));
+        let wall = PhysicsShape::Aabb {
+            half_size: Vec2::new(1.0, 5.0),
+        };
         ctx.physics()
-            .register(PhysicsShape::Aabb(wall), CollisionMask::ALL);
+            .register(wall, Vec2::new(10.0, 0.0), CollisionMask::ALL);
     }
     fn physics_process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         let hit = ctx

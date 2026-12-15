@@ -108,7 +108,29 @@ macro_rules! stack_container {
             }
         }
 
-        crate::widgets::ui_object!($name, $class);
+        crate::widgets::ui_object!($name, $class, ["spacing", "padding"]);
+
+        impl $name {
+            fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+                Some(match key {
+                    "spacing" => ember_core::Variant::Float(f64::from(self.spacing)),
+                    "padding" => crate::props::margins_value(self.padding),
+                    _ => return None,
+                })
+            }
+            fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+                match key {
+                    "spacing" => crate::props::put_float(&mut self.spacing, v),
+                    "padding" => crate::props::margins_from(v)
+                        .map(|m| self.padding = m)
+                        .is_some(),
+                    _ => false,
+                }
+            }
+            fn own_hint(&self, _key: &str) -> ember_scene::PropertyHint {
+                ember_scene::PropertyHint::None
+            }
+        }
 
         impl Control for $name {
             fn base(&self) -> &ControlBase {

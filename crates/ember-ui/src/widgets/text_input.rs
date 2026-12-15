@@ -110,7 +110,45 @@ impl Default for TextInput {
     }
 }
 
-crate::widgets::ui_object!(TextInput, "TextInput");
+crate::widgets::ui_object!(
+    TextInput,
+    "TextInput",
+    ["text", "placeholder", "max_len", "size"]
+);
+
+impl TextInput {
+    fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+        use crate::props::*;
+        use ember_core::Variant;
+        Some(match key {
+            "text" => Variant::String(self.text.clone()),
+            "placeholder" => Variant::String(self.placeholder.clone()),
+            "max_len" => Variant::Int(self.max_len.map_or(0, |n| n as i64)),
+            "size" => opt_float(self.size),
+            _ => return None,
+        })
+    }
+    fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+        use crate::props::*;
+        use ember_core::Variant;
+        match (key, v) {
+            ("text", Variant::String(s)) => {
+                self.set_text(s.clone());
+                true
+            }
+            ("placeholder", _) => put_string(&mut self.placeholder, v),
+            ("max_len", Variant::Int(n)) if *n >= 0 => {
+                self.max_len = (*n > 0).then_some(*n as usize);
+                true
+            }
+            ("size", _) => put_opt_float(&mut self.size, v),
+            _ => false,
+        }
+    }
+    fn own_hint(&self, _key: &str) -> ember_scene::PropertyHint {
+        ember_scene::PropertyHint::None
+    }
+}
 
 impl Control for TextInput {
     fn base(&self) -> &ControlBase {

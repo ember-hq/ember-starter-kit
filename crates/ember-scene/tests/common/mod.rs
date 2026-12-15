@@ -115,6 +115,8 @@ impl Harness {
             audio: &mut self.audio,
             physics: &mut self.physics,
             input: &self.input,
+            assets: None,
+            scripts: None,
         }
     }
 }

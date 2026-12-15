@@ -1,0 +1,16 @@
+// Moon Gate as a project folder (ADR-067): `cargo run -p moon-gate`
+// reads this file natively.
+(
+    format: 1,
+    name: "Moon Gate",
+    slug: "moon-gate",
+    version: "0.3.0",
+    window: (
+        title: Some("Moon Gate - Powered by Ember"),
+        width: 480,
+        height: 480,
+        virtual_resolution: Some((480, 480)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

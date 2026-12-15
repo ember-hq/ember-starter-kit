@@ -206,7 +206,16 @@ pub fn route(
         }
     }
     let mut keys_for_control = Vec::new();
+    let keys_captured = focus
+        .focused()
+        .and_then(|id| tree.get(id))
+        .and_then(|n| registry.cast(n))
+        .is_some_and(|c| c.captures_keys());
     for &key in &input.keys_pressed {
+        if keys_captured {
+            keys_for_control.push(key);
+            continue;
+        }
         let step = if NEXT_KEYS.contains(&key) {
             Some(true)
         } else if PREV_KEYS.contains(&key) {
@@ -229,7 +238,9 @@ pub fn route(
     {
         // A text field types Space instead of activating on it.
         let captures = c.captures_text();
-        let activates = |k: &Key| ACTIVATE_KEYS.contains(k) && !(captures && *k == Key::Space);
+        let activates = |k: &Key| {
+            ACTIVATE_KEYS.contains(k) && !(captures && *k == Key::Space) && !keys_captured
+        };
         let gamepad = input.is_gamepad_pressed(GamepadButton::South);
         if gamepad || keys_for_control.iter().any(activates) {
             c.on_activate();

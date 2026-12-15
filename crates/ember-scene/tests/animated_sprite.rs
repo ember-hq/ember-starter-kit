@@ -328,7 +328,7 @@ fn draw(s: AnimatedSprite) -> Vec<RecordedCall> {
 #[test]
 fn without_a_texture_the_frame_is_a_clip_coloured_rect() {
     let mut s = sprite().at(Vec2::new(5.0, 6.0));
-    s.scale = Vec2::splat(2.0);
+    s.transform.scale = Vec2::splat(2.0);
     s.tint = Color::new(1.0, 1.0, 1.0, 0.5);
     s.z = 2.0;
     assert_eq!(
@@ -416,10 +416,10 @@ fn an_animated_sprite_loads_from_an_escene() {
     assert_eq!(s.clip(), "idle");
     assert!(s.is_playing(), "playing: true autoplays");
     assert!(s.flip_h && !s.flip_v);
-    assert_eq!(s.position, Vec2::new(48.0, 96.0));
+    assert_eq!(s.transform.position, Vec2::new(48.0, 96.0));
     assert_eq!(s.speed_scale, 1.5);
     assert_eq!(s.tint, Color::new(1.0, 0.9, 0.8, 1.0));
-    assert_eq!(s.scale, Vec2::ONE);
+    assert_eq!(s.transform.scale, Vec2::ONE);
     assert_eq!(s.z(), 2.0);
 
     // The game resolves the frames after instantiating.
@@ -450,7 +450,7 @@ fn an_animated_sprite_round_trips_through_resave_and_from_tree() {
         s.play("blink");
         s.set_frame(1);
         s.pause();
-        s.scale = Vec2::new(-1.0, 2.0);
+        s.transform.scale = Vec2::new(-1.0, 2.0);
         s.visible = false;
     }
     let saved = PackedScene::from_tree(&tree, root, &db, "uid://spirit").unwrap();
@@ -458,7 +458,7 @@ fn an_animated_sprite_round_trips_through_resave_and_from_tree() {
     let id = saved.instantiate(&db, &mut back).unwrap();
     let s = back.get_as::<AnimatedSprite>(id).unwrap();
     assert_eq!((s.clip(), s.frame(), s.is_playing()), ("blink", 1, false));
-    assert_eq!(s.scale, Vec2::new(-1.0, 2.0));
+    assert_eq!(s.transform.scale, Vec2::new(-1.0, 2.0));
     assert!(!s.visible);
     assert_eq!(s.z(), 2.0);
     assert!(s.flip_h);
@@ -481,8 +481,26 @@ fn bad_property_values_are_ignored_not_fatal() {
     assert_eq!(s.frame(), 0);
     assert!(s.set_property("z", &Variant::Int(4)));
     assert_eq!(s.z(), 4.0);
-    assert_eq!(s.property_list().len(), 12);
+    assert_eq!(s.property_list().len(), 15);
     for key in s.property_list() {
         assert!(s.get_property(key).is_some(), "{key}");
     }
+}
+
+#[test]
+fn a_centred_sprite_turns_about_its_middle() {
+    // Frames are 10 × 20: top-left by default, centred on request,
+    // `offset` on top of either (v0.3 U3).
+    let mut s = sprite();
+    assert_eq!(s.local_rect(), Some(Rect::new(0.0, 0.0, 10.0, 20.0)));
+    assert!(s.set_property("centered", &Variant::Bool(true)));
+    assert_eq!(s.local_rect(), Some(Rect::new(-5.0, -10.0, 10.0, 20.0)));
+    assert!(s.set_property("offset", &Variant::Vec2(Vec2::new(1.0, 2.0))));
+    assert_eq!(s.local_rect(), Some(Rect::new(-4.0, -8.0, 10.0, 20.0)));
+    assert_eq!(s.get_property("centered"), Some(Variant::Bool(true)));
+    assert_eq!(
+        s.local_bounds(),
+        s.local_rect(),
+        "the editor picks the same rect"
+    );
 }

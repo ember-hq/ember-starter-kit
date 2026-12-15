@@ -8,7 +8,8 @@
 #                      and its wasm file <crate>.wasm (bin name = crate name)
 #
 # Options:
-#   --out <dir>        output folder            (default: games/<crate>/dist/web)
+#   --crate-dir <dir>  the crate's folder       (default: games/<crate>)
+#   --out <dir>        output folder            (default: <crate-dir>/dist/web)
 #   --assets <dir>     copy <dir> to <out>/assets (repeatable: merged)
 #   --exclude <name>   delete <out>/assets/<name> after copying (repeatable)
 #   --copy <file>      copy one more file next to index.html (repeatable)
@@ -17,7 +18,11 @@
 # Output (<out>/):
 #   index.html         games/<crate>/web/index.html
 #   mq_js_bundle.js    the macroquad JS glue for the version in Cargo.lock
-#   ember_storage.js   crates/ember-stdlib/web/ember_storage.js (localStorage plugin)
+#   ember_storage.js   crates/ember-assets/web/ember_storage.js (localStorage plugin)
+#   wasi_shim.js       crates/ember-script/web/wasi_shim.js, for a crate that
+#                      runs Luau scripts (ADR-068): it is then built with the
+#                      WASI SDK (crates/ember-script/web/wasi-env.sh;
+#                      `make setup-wasi` installs it)
 #   <crate>.wasm       release build, wasm-opt -Oz when available
 #   assets/            only with --assets
 #
@@ -27,7 +32,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -40,7 +45,7 @@ CRATE="$1"
 shift
 
 CRATE_DIR="$WORKSPACE_DIR/games/$CRATE"
-OUT="$CRATE_DIR/dist/web"
+OUT=""
 ASSETS=()
 EXCLUDES=()
 COPIES=()
@@ -48,6 +53,7 @@ OPT=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --crate-dir) CRATE_DIR="$(cd "$2" && pwd)"; shift 2 ;;
         --out)     OUT="$2"; shift 2 ;;
         --assets)  ASSETS+=("$2"); shift 2 ;;
         --exclude) EXCLUDES+=("$2"); shift 2 ;;
@@ -58,8 +64,9 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+[ -n "$OUT" ] || OUT="$CRATE_DIR/dist/web"
 SHELL_HTML="$CRATE_DIR/web/index.html"
-PLUGIN="$WORKSPACE_DIR/crates/ember-stdlib/web/ember_storage.js"
+PLUGIN="$WORKSPACE_DIR/crates/ember-assets/web/ember_storage.js"
 WASM_SRC="$WORKSPACE_DIR/target/$TARGET/release/$CRATE.wasm"
 
 [ -f "$CRATE_DIR/Cargo.toml" ] || { echo "ERROR: no crate at $CRATE_DIR"; exit 1; }
@@ -74,6 +81,27 @@ if [ -z "$bundle_line" ] || [ -z "$plugin_line" ] || [ "$plugin_line" -le "$bund
     echo '    <script src="mq_js_bundle.js"></script>'
     echo '    <script src="ember_storage.js"></script>'
     exit 1
+fi
+
+# A crate that runs Luau (mlua in its wasm dependencies) builds Luau's C++
+# with the WASI SDK, and its page needs the WASI shim after the bundle.
+SCRIPTED=0
+if (cd "$WORKSPACE_DIR" && cargo tree -p "$CRATE" --target "$TARGET" -e normal --prefix none 2>/dev/null) \
+    | grep -q '^mlua '; then
+    SCRIPTED=1
+    shim_line="$(grep -n 'src="wasi_shim.js"' "$SHELL_HTML" | head -n 1 | cut -d: -f1 || true)"
+    if [ -z "$shim_line" ] || [ "$shim_line" -le "$bundle_line" ]; then
+        echo "ERROR: $CRATE runs Luau scripts: $SHELL_HTML must load wasi_shim.js"
+        echo "  after mq_js_bundle.js:"
+        echo '    <script src="wasi_shim.js"></script>'
+        exit 1
+    fi
+    # shellcheck source=/dev/null
+    if ! source "$WORKSPACE_DIR/crates/ember-script/web/wasi-env.sh"; then
+        echo "  (make setup-wasi installs it)"
+        exit 1
+    fi
+    echo "→ Luau scripts: building with the WASI SDK at $WASI_SDK_PATH"
 fi
 
 # ─── 1. The wasm32 target ───
@@ -132,6 +160,9 @@ fi
 # ─── 5. HTML shell, storage plugin, extra files ───
 cp "$SHELL_HTML" "$OUT/index.html"
 cp "$PLUGIN" "$OUT/ember_storage.js"
+if [ "$SCRIPTED" = 1 ]; then
+    cp "$WORKSPACE_DIR/crates/ember-script/web/wasi_shim.js" "$OUT/wasi_shim.js"
+fi
 for f in ${COPIES[@]+"${COPIES[@]}"}; do
     [ -f "$f" ] || { echo "ERROR: --copy $f: no such file"; exit 1; }
     cp "$f" "$OUT/"

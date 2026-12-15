@@ -2,8 +2,10 @@
 //! `Vec2` / `Color`, and outline moves (`shift`), each one undoable
 //! command.
 
+mod nodes;
+
 use ember_core::{Color, Variant};
-use ember_editor::{Command, Document, EditorError, Shift, nodes};
+use ember_editor::{Command, Document, EditorError, Shift};
 use ember_scene::PropertyHint;
 use glam::Vec2;
 use std::path::PathBuf;

@@ -66,7 +66,46 @@ impl Default for Panel {
     }
 }
 
-crate::widgets::ui_object!(Panel, "Panel");
+crate::widgets::ui_object!(
+    Panel,
+    "Panel",
+    [
+        "background",
+        "border_width",
+        "border_color",
+        "padding",
+        "transparent"
+    ]
+);
+
+impl Panel {
+    fn own_property(&self, key: &str) -> Option<ember_core::Variant> {
+        use crate::props::*;
+        use ember_core::Variant;
+        Some(match key {
+            "background" => opt_color(self.background),
+            "border_width" => Variant::Float(f64::from(self.border_width)),
+            "border_color" => opt_color(self.border_color),
+            "padding" => margins_value(self.padding),
+            "transparent" => Variant::Bool(self.transparent),
+            _ => return None,
+        })
+    }
+    fn set_own_property(&mut self, key: &str, v: &ember_core::Variant) -> bool {
+        use crate::props::*;
+        match key {
+            "background" => put_opt_color(&mut self.background, v),
+            "border_width" => put_float(&mut self.border_width, v),
+            "border_color" => put_opt_color(&mut self.border_color, v),
+            "padding" => margins_from(v).map(|m| self.padding = m).is_some(),
+            "transparent" => put_bool(&mut self.transparent, v),
+            _ => false,
+        }
+    }
+    fn own_hint(&self, _key: &str) -> ember_scene::PropertyHint {
+        ember_scene::PropertyHint::None
+    }
+}
 
 impl Control for Panel {
     fn base(&self) -> &ControlBase {

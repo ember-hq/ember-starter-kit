@@ -18,6 +18,11 @@ pub trait AudioServer {
     /// start (music) wait for this.
     fn is_clip_ready(&self, clip: AudioClipId) -> bool;
 
+    /// Change a playing sound's `volume` (0..1, before the master
+    /// volume), for fades (ADR-069's `MusicPlayer`). A finished or
+    /// unknown sound is ignored.
+    fn set_volume(&mut self, sound: SoundId, volume: f32);
+
     fn stop(&mut self, sound: SoundId);
     fn stop_all(&mut self);
 

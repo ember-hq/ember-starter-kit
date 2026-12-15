@@ -1,0 +1,11 @@
+[package]
+name = "afterglow-tests"
+version.workspace = true
+edition.workspace = true
+description = "Plays games/afterglow (a project folder, no Rust) headless on mocks."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+ember = { workspace = true, features = ["script"] }

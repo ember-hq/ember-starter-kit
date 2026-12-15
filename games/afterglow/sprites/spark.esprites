@@ -1,0 +1,29 @@
+// The spark and its afterglows (art/spark.png: 24 × 24 frames, facing
+// right, feet at the bottom centre). Written by tools/make_assets.py.
+(
+    texture: "art/spark.png",
+    filter: Nearest,
+    frame_size: (24.0, 24.0),
+    columns: 8,
+    spacing: 2.0,
+    margin: 1.0,
+    clips: [
+        (name: "idle", frames: [0, 1, 2, 3, 4, 5], fps: 8.0),
+        (name: "run", frames: [6, 7, 8, 9, 10, 11, 12, 13], fps: 16.0),
+        (name: "skid", frames: [14, 15], fps: 12.0, loop: false),
+        (name: "jump_rise", frames: [16, 17], fps: 12.0),
+        (name: "apex", frames: [18, 19], fps: 10.0),
+        (name: "fall", frames: [20, 21, 22], fps: 12.0),
+        (name: "land", frames: [23, 24, 25], fps: 20.0, loop: false),
+        (name: "double_jump", frames: [26, 27, 28, 29, 30], fps: 24.0, loop: false),
+        (name: "dash", frames: [31, 32, 33], fps: 24.0),
+        (name: "wall_slide", frames: [34, 35, 36], fps: 10.0),
+        (name: "wall_kick", frames: [37, 38], fps: 16.0, loop: false),
+        (name: "glide", frames: [39, 40, 41, 42], fps: 10.0),
+        (name: "updraft", frames: [43, 44, 45, 46], fps: 14.0),
+        (name: "blink_out", frames: [47, 48, 49], fps: 30.0, loop: false),
+        (name: "blink_in", frames: [50, 51, 52], fps: 30.0, loop: false),
+        (name: "respawn", frames: [53, 54, 55, 56, 57], fps: 16.0, loop: false),
+        (name: "finish", frames: [58, 59, 60, 61, 62, 63], fps: 12.0),
+    ],
+)

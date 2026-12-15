@@ -4,8 +4,9 @@ use crate::value;
 use ember_assets::AssetServer;
 use ember_core::{ClassDB, Variant};
 use ember_scene::{
-    ClassDbNodes, NodeId, NodeOrigins, NodeTree, PackedScene, PropertyHint, SceneConnection,
-    SceneError, Servers, TileMap, TileSet,
+    BUILTIN_CLASSES, ClassDbNodes, NodeGroup, NodeId, NodeOrigins, NodeTree, PackedScene,
+    PropertyHint, SceneConnection, SceneError, ScriptRef, Servers, TileMap, TileSet,
+    attach_resources,
 };
 use glam::Vec2;
 use std::collections::HashMap;
@@ -44,6 +45,8 @@ pub enum EditorError {
     NotATileMap,
     /// A symbol the map's `TileSet` does not list (or a blank one).
     UnknownTile(char),
+    /// Terrain painting on a map whose tile set has no autotile rule.
+    NoAutotile,
     /// Play could not start or had to stop (a scene change failed).
     Play(String),
     /// The node is inside an instance: its nested scene owns it
@@ -70,6 +73,7 @@ impl fmt::Display for EditorError {
             Self::CannotMove(why) => write!(f, "cannot move: {why}"),
             Self::NotATileMap => write!(f, "not a TileMap"),
             Self::UnknownTile(c) => write!(f, "the tile set has no tile `{c}`"),
+            Self::NoAutotile => write!(f, "the tile set has no autotile rule"),
             Self::Play(why) => write!(f, "play stopped: {why}"),
             Self::Locked => write!(f, "that node belongs to an instance (locked)"),
             Self::NoAssets => write!(f, "no scene folder to place instances from"),
@@ -154,10 +158,41 @@ pub enum Command {
         from: (NodeId, usize),
         to: (NodeId, usize),
     },
+    /// Several commands as one undo step (a drag of many nodes, a
+    /// paste): run in order, undone in reverse (E3).
+    Batch(Vec<Command>),
+    /// Attach, change or detach a node's script, its export values
+    /// included (E4).
+    SetScript {
+        node: NodeId,
+        before: Option<ScriptRef>,
+        after: Option<ScriptRef>,
+    },
+    /// A node's groups, in order (E4).
+    SetGroups {
+        node: NodeId,
+        before: Vec<String>,
+        after: Vec<String>,
+    },
+    /// A scene connection added at `index` of the document's list (E4).
+    Connect {
+        index: usize,
+        connection: SceneConnection,
+    },
+    /// The connection that was at `index` (E4).
+    Disconnect {
+        index: usize,
+        connection: SceneConnection,
+    },
 }
 
 impl Command {
-    fn run(&self, tree: &mut NodeTree, forward: bool) -> Result<(), EditorError> {
+    fn run(
+        &self,
+        tree: &mut NodeTree,
+        conns: &mut Vec<SceneConnection>,
+        forward: bool,
+    ) -> Result<(), EditorError> {
         match self {
             Self::SetProperty {
                 node,
@@ -168,6 +203,10 @@ impl Command {
                 let n = tree.get_mut(*node).ok_or(EditorError::UnknownNode)?;
                 if !n.set_property(key, if forward { after } else { before }) {
                     return Err(EditorError::Rejected(key.to_string()));
+                }
+                // A path to a file changed: the node loads it in `ready`.
+                if RELOAD_KEYS.contains(key) {
+                    tree.request_ready(*node);
                 }
             }
             Self::AddNode {
@@ -207,10 +246,76 @@ impl Command {
                 tree.detach(*node)?;
                 tree.attach_at(*node, *parent, *index)?;
             }
+            Self::SetScript {
+                node,
+                before,
+                after,
+            } => {
+                let want = if forward { after } else { before };
+                match want {
+                    Some(script) => {
+                        tree.set_script(*node, script.clone());
+                    }
+                    None => {
+                        tree.clear_script(*node);
+                    }
+                }
+            }
+            Self::SetGroups {
+                node,
+                before,
+                after,
+            } => {
+                let (from, to) = if forward {
+                    (before, after)
+                } else {
+                    (after, before)
+                };
+                for g in from {
+                    tree.remove_from_group(*node, g);
+                }
+                for g in to {
+                    tree.add_to_group(*node, g);
+                }
+            }
+            Self::Connect { index, connection } | Self::Disconnect { index, connection } => {
+                let add = matches!(self, Self::Connect { .. }) == forward;
+                if add {
+                    conns.insert((*index).min(conns.len()), connection.clone());
+                } else if conns.get(*index) == Some(connection) {
+                    conns.remove(*index);
+                } else if let Some(at) = conns.iter().position(|c| c == connection) {
+                    conns.remove(at);
+                }
+            }
+            Self::Batch(commands) => {
+                if forward {
+                    for c in commands {
+                        c.run(tree, conns, true)?;
+                    }
+                } else {
+                    for c in commands.iter().rev() {
+                        c.run(tree, conns, false)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
 }
+
+/// A script as a command keeps it: no host instance (the tree gives
+/// one when the node is readied again).
+fn fresh_script(s: ScriptRef) -> ScriptRef {
+    let mut out = ScriptRef::new(s.path);
+    out.overrides = s.overrides;
+    out
+}
+
+/// Properties that name a file a node loads in `ready` (ADR-069): an
+/// edit to one runs the node's `ready` again at the next
+/// [`Document::ready`].
+const RELOAD_KEYS: &[&str] = &["texture", "font", "stream"];
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
@@ -225,6 +330,11 @@ pub struct Document {
     /// Where `instance:` paths resolve (ADR-060); `None` for a scene
     /// opened without one (then it may not hold instances).
     assets: Option<AssetServer>,
+    /// What the nodes load their files through (textures, fonts, tile
+    /// sets): the project folder, the one holding `game.eproject` above
+    /// the scene file (ADR-069). `None` outside a project: `assets`
+    /// then serves.
+    project_assets: Option<AssetServer>,
     tree: NodeTree,
     root: NodeId,
     /// The scene as opened: its header (uid, ext resources,
@@ -241,6 +351,27 @@ pub struct Document {
     saved_at: Option<usize>,
     /// The brush stroke being painted, recorded on [`Self::end_stroke`].
     stroke: Option<Stroke>,
+    /// The file ended with a line break: saving keeps it (a file made
+    /// by a script or a text editor saves back unchanged).
+    final_newline: bool,
+    /// A drag in progress (E3): each property's value before it,
+    /// recorded as one command by [`Self::end_gesture`].
+    gesture: Vec<(NodeId, &'static str, Variant)>,
+}
+
+/// A copied node (E3): an instance by its path and what its root holds
+/// (values, script with its exports, groups), or any
+/// other subtree as a scene of its own.
+#[derive(Debug, Clone)]
+pub enum Clip {
+    Instance {
+        path: String,
+        name: String,
+        values: Vec<(&'static str, Variant)>,
+        script: Option<ScriptRef>,
+        groups: Vec<String>,
+    },
+    Tree(PackedScene),
 }
 
 /// An open brush stroke (ADR-055): the map and its `rows` before the
@@ -257,8 +388,26 @@ impl Document {
     /// as they play. Does not mark the document dirty; a node that
     /// rewrites its own exported fields in `ready` changes what Save
     /// writes.
+    ///
+    /// Nodes load the files they name (textures, fonts) through
+    /// [`Self::resource_assets`], whatever `servers.assets` holds. Call
+    /// it again after edits: it readies nodes added since, and nodes
+    /// whose file path was edited; nothing else runs twice.
     pub fn ready(&mut self, servers: &mut Servers) {
-        self.tree.flush(servers);
+        let assets = self.project_assets.as_ref().or(self.assets.as_ref());
+        let mut servers = Servers {
+            rendering: &mut *servers.rendering,
+            audio: &mut *servers.audio,
+            physics: &mut *servers.physics,
+            input: servers.input,
+            assets,
+            // The edit view never runs scripts.
+            scripts: None,
+        };
+        self.tree.flush(&mut servers);
+        // A `Camera2D` gives the tree its view when readied: the game's
+        // screen, not the edit view, which shows the scene as it lies.
+        self.tree.set_view(None);
         self.resolve_tile_sets();
     }
 
@@ -283,9 +432,10 @@ impl Document {
         let source = assets.as_ref().map(|a| a as &dyn ember_scene::SceneSource);
         let t = scene.instantiate_tracked_with(&classes, source, &mut tree)?;
         tree.set_root(t.root);
-        Ok(Self {
+        let mut doc = Self {
             classes,
             assets,
+            project_assets: None,
             tree,
             root: t.root,
             base: scene.clone(),
@@ -296,7 +446,11 @@ impl Document {
             cursor: 0,
             saved_at: Some(0),
             stroke: None,
-        })
+            final_newline: false,
+            gesture: Vec::new(),
+        };
+        doc.attach_resources();
+        Ok(doc)
     }
 
     /// Open a scene without instances (an `instance:` entry fails with
@@ -327,6 +481,14 @@ impl Document {
         let scene = PackedScene::from_file(path)?;
         let mut doc = Self::from_scene_with(&scene, classes, assets)?;
         doc.path = Some(path.to_path_buf());
+        doc.final_newline = std::fs::read(path).is_ok_and(|b| b.ends_with(b"\n"));
+        doc.project_assets = match project_root(path) {
+            Some(root) => {
+                Some(AssetServer::new(&root).map_err(|e| EditorError::Io(e.to_string()))?)
+            }
+            None => None,
+        };
+        doc.attach_resources();
         doc.resolve_tile_sets();
         Ok(doc)
     }
@@ -334,6 +496,22 @@ impl Document {
     /// The `AssetServer` instances resolve through, if any.
     pub fn assets(&self) -> Option<&AssetServer> {
         self.assets.as_ref()
+    }
+
+    /// The `AssetServer` the nodes load their files through: the
+    /// project folder's, else [`Self::assets`].
+    pub fn resource_assets(&self) -> Option<&AssetServer> {
+        self.project_assets.as_ref().or(self.assets.as_ref())
+    }
+
+    /// Give tile maps and animated sprites the tile sets and frames
+    /// their paths name, read through [`Self::resource_assets`], before
+    /// `ready` loads their textures (as a project's game does, ADR-067).
+    /// Paths it cannot read are left to [`Self::resolve_tile_sets`].
+    fn attach_resources(&mut self) {
+        if let Some(assets) = self.project_assets.as_ref().or(self.assets.as_ref()) {
+            attach_resources(&mut self.tree, self.root, assets);
+        }
     }
 
     /// The classes, shared (to open another scene with them).
@@ -379,6 +557,38 @@ impl Document {
         Ok(())
     }
 
+    /// Lay out every `UiRoot`'s controls against the game's canvas
+    /// (`canvas`), as the game does each frame (v0.3 U4): the edit view
+    /// never processes the scene, so without this its controls would
+    /// have no place. Nothing is marked dirty.
+    pub fn layout_ui(
+        &mut self,
+        render: &dyn ember_servers::RenderingServer,
+        canvas: ember_core::math::Rect,
+    ) {
+        let mut roots = self.tree.find_all_by_class::<ember_ui::UiRoot>(self.root);
+        if self.tree.get_as::<ember_ui::UiRoot>(self.root).is_some() {
+            roots.insert(0, self.root);
+        }
+        for id in roots {
+            let Some((registry, theme)) = self
+                .tree
+                .get_as::<ember_ui::UiRoot>(id)
+                .map(|r| (r.registry().clone(), Arc::new(r.theme().clone())))
+            else {
+                continue;
+            };
+            ember_ui::layout::layout_children(
+                &mut self.tree,
+                &registry,
+                render,
+                id,
+                canvas,
+                &theme,
+            );
+        }
+    }
+
     pub fn tree(&self) -> &NodeTree {
         &self.tree
     }
@@ -396,16 +606,43 @@ impl Document {
         self.saved_at != Some(self.cursor)
     }
 
-    /// The node classes `add_node` can build, sorted.
+    /// The node classes `add_node` can build, in Add Node order: the
+    /// [groups](Self::addable_groups) one after the other.
     pub fn addable_classes(&self) -> Vec<&'static str> {
+        self.addable_groups()
+            .into_iter()
+            .flat_map(|(_, classes)| classes)
+            .collect()
+    }
+
+    /// The node classes `add_node` can build, grouped as the Add Node
+    /// list shows them (ADR-069): each [`NodeGroup`] in order, its
+    /// built-in classes in [`BUILTIN_CLASSES`] order, then `"Game"`
+    /// with every class that has no group, sorted. Empty groups are
+    /// left out.
+    pub fn addable_groups(&self) -> Vec<(&'static str, Vec<&'static str>)> {
         let mut names: Vec<_> = self
             .classes
             .names()
             .into_iter()
             .filter(|c| self.classes.instantiate_node(c).is_some())
             .collect();
-        names.sort_unstable();
-        names
+        let rank = |c: &str| BUILTIN_CLASSES.iter().position(|b| *b == c);
+        names.sort_unstable_by(|a, b| rank(a).cmp(&rank(b)).then(a.cmp(b)));
+        let mut groups: Vec<(&'static str, Vec<&'static str>)> = NodeGroup::ALL
+            .iter()
+            .map(|g| (g.label(), Vec::new()))
+            .chain(std::iter::once(("Game", Vec::new())))
+            .collect();
+        for name in names {
+            let at = match self.classes.node_group(name) {
+                Some(g) => NodeGroup::ALL.iter().position(|x| *x == g).unwrap_or(0),
+                None => NodeGroup::ALL.len(),
+            };
+            groups[at].1.push(name);
+        }
+        groups.retain(|(_, classes)| !classes.is_empty());
+        groups
     }
 
     /// The node is the root or under it (not removed).
@@ -438,7 +675,8 @@ impl Document {
     /// Run `cmd` and push it, dropping the redo tail.
     pub fn apply(&mut self, cmd: Command) -> Result<(), EditorError> {
         self.end_stroke();
-        cmd.run(&mut self.tree, true)?;
+        self.end_gesture();
+        cmd.run(&mut self.tree, &mut self.connections, true)?;
         self.record(cmd);
         Ok(())
     }
@@ -450,6 +688,12 @@ impl Document {
     }
 
     fn push(&mut self, cmd: Command) {
+        // Edits made in place (not through `Command::run`) reload too.
+        if let Command::SetProperty { node, key, .. } = &cmd
+            && RELOAD_KEYS.contains(key)
+        {
+            self.tree.request_ready(*node);
+        }
         self.history.truncate(self.cursor);
         if self.saved_at.is_some_and(|s| s > self.cursor) {
             self.saved_at = None;
@@ -461,10 +705,11 @@ impl Document {
     /// Undo the last command; `false` if there is none.
     pub fn undo(&mut self) -> Result<bool, EditorError> {
         self.end_stroke();
+        self.end_gesture();
         if !self.can_undo() {
             return Ok(false);
         }
-        self.history[self.cursor - 1].run(&mut self.tree, false)?;
+        self.history[self.cursor - 1].run(&mut self.tree, &mut self.connections, false)?;
         self.cursor -= 1;
         Ok(true)
     }
@@ -472,10 +717,11 @@ impl Document {
     /// Redo the next command; `false` if there is none.
     pub fn redo(&mut self) -> Result<bool, EditorError> {
         self.end_stroke();
+        self.end_gesture();
         if !self.can_redo() {
             return Ok(false);
         }
-        self.history[self.cursor].run(&mut self.tree, true)?;
+        self.history[self.cursor].run(&mut self.tree, &mut self.connections, true)?;
         self.cursor += 1;
         Ok(true)
     }
@@ -525,6 +771,37 @@ impl Document {
         Ok(id)
     }
 
+    /// Like [`Self::add_node`], named after `name` (made unique among
+    /// `parent`'s children) and with `properties` set before it is
+    /// added: one undoable `AddNode` (a dropped image's `Sprite`).
+    pub fn add_node_with(
+        &mut self,
+        parent: NodeId,
+        class: &str,
+        name: &str,
+        properties: &[(&str, Variant)],
+    ) -> Result<NodeId, EditorError> {
+        self.open_parent(parent)?;
+        let mut node = self
+            .classes
+            .instantiate_node(class)
+            .ok_or_else(|| EditorError::UnknownClass(class.to_string()))?;
+        for (key, value) in properties {
+            if !node.set_property(key, value) {
+                return Err(EditorError::Rejected(key.to_string()));
+            }
+        }
+        node.set_name(self.free_name(parent, name));
+        let id = self.tree.insert_boxed(node);
+        let index = self.tree.children(parent).len();
+        self.apply(Command::AddNode {
+            node: id,
+            parent,
+            index,
+        })?;
+        Ok(id)
+    }
+
     /// `base`, or `base2`, `base3`… : a name no child of `parent` has.
     fn free_name(&self, parent: NodeId, base: &str) -> String {
         let mut name = base.to_string();
@@ -534,6 +811,23 @@ impl Document {
             n += 1;
         }
         name
+    }
+
+    /// A name for a copy of `name` under `parent`: its own when free,
+    /// else the next free number after it (`Door10` gives `Door11`).
+    fn copy_name(&self, parent: NodeId, name: &str) -> String {
+        let taken = |n: &str| self.sibling_named(parent, n, NodeId::default());
+        if !taken(name) {
+            return name.to_string();
+        }
+        let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let Ok(number) = name[base.len()..].parse::<u32>() else {
+            return self.free_name(parent, name);
+        };
+        (u64::from(number) + 1..)
+            .map(|n| format!("{base}{n}"))
+            .find(|n| !taken(n))
+            .unwrap_or_else(|| name.to_string())
     }
 
     /// Place an instance of the scene at `path` (relative to the
@@ -576,6 +870,477 @@ impl Document {
             path: path.to_string(),
         })?;
         Ok(id)
+    }
+
+    // --- Scripts, groups, connections, overrides (E4) ---
+
+    /// The node's script, if it has one.
+    pub fn script_of(&self, id: NodeId) -> Option<&ScriptRef> {
+        self.tree.script(id)
+    }
+
+    /// Attach the script at `path` (from the project root), replacing
+    /// any; `None` detaches. One undo step.
+    pub fn set_script(&mut self, id: NodeId, path: Option<&str>) -> Result<(), EditorError> {
+        self.live(id)?;
+        self.unlocked(id)?;
+        let before = self.tree.script(id).cloned().map(fresh_script);
+        let after = path.map(|p| {
+            // Keep the values set for the old script's exports when the
+            // path stays the same.
+            match &before {
+                Some(old) if old.path == p => old.clone(),
+                _ => ScriptRef::new(p),
+            }
+        });
+        if before == after {
+            return Ok(());
+        }
+        self.apply(Command::SetScript {
+            node: id,
+            before,
+            after,
+        })
+    }
+
+    /// Set the scene's value for the script export `key` (`None` drops
+    /// it: the script's default applies). One undo step.
+    pub fn set_script_export(
+        &mut self,
+        id: NodeId,
+        key: &str,
+        value: Option<Variant>,
+    ) -> Result<(), EditorError> {
+        self.live(id)?;
+        self.unlocked(id)?;
+        let before = self
+            .tree
+            .script(id)
+            .cloned()
+            .map(fresh_script)
+            .ok_or_else(|| EditorError::UnknownProperty(key.to_string()))?;
+        let mut after = before.clone();
+        match value {
+            Some(v) => {
+                after.overrides.insert(key.to_string(), v);
+            }
+            // An instance root goes back to the nested scene's value.
+            None => match self.nested_export(id, &before.path, key) {
+                Some(v) => {
+                    after.overrides.insert(key.to_string(), v);
+                }
+                None => {
+                    after.overrides.remove(key);
+                }
+            },
+        }
+        if after == before {
+            return Ok(());
+        }
+        self.apply(Command::SetScript {
+            node: id,
+            before: Some(before),
+            after: Some(after),
+        })
+    }
+
+    /// The value the nested scene gives `key` of its root's script, if
+    /// `id` is an instance root that still runs that script.
+    fn nested_export(&self, id: NodeId, script: &str, key: &str) -> Option<Variant> {
+        let base = self.origins.get(&id)?.instance.as_ref()?;
+        (base.script.as_deref() == Some(script))
+            .then(|| base.script_values.get(key).cloned())
+            .flatten()
+    }
+
+    /// Put `id` in `group` (`add`) or take it out. One undo step;
+    /// nothing when it already is (or is not).
+    pub fn set_group(&mut self, id: NodeId, group: &str, add: bool) -> Result<(), EditorError> {
+        self.live(id)?;
+        self.unlocked(id)?;
+        let group = group.trim();
+        if group.is_empty() || group.contains(char::is_whitespace) {
+            return Err(EditorError::InvalidName(group.to_string()));
+        }
+        let before = self.tree.groups_of(id).to_vec();
+        let mut after = before.clone();
+        let has = before.iter().any(|g| g == group);
+        match (add, has) {
+            (true, false) => after.push(group.to_string()),
+            (false, true) => after.retain(|g| g != group),
+            _ => return Ok(()),
+        }
+        self.apply(Command::SetGroups {
+            node: id,
+            before,
+            after,
+        })
+    }
+
+    /// The scene's connections, in file order.
+    pub fn connections(&self) -> &[SceneConnection] {
+        &self.connections
+    }
+
+    /// Connect `from`'s `signal` to `to`'s `method`. One undo step;
+    /// refuses a connection the scene already has.
+    pub fn connect(
+        &mut self,
+        from: NodeId,
+        signal: &str,
+        to: NodeId,
+        method: &str,
+    ) -> Result<(), EditorError> {
+        self.live(from)?;
+        self.live(to)?;
+        let (signal, method) = (signal.trim(), method.trim());
+        if signal.is_empty() || method.is_empty() {
+            return Err(EditorError::InvalidName(format!("{signal} → {method}")));
+        }
+        let connection = SceneConnection {
+            signal: signal.to_string(),
+            from,
+            to,
+            method: method.to_string(),
+        };
+        if self.connections.contains(&connection) {
+            return Err(EditorError::NameTaken(format!("{signal} → {method}")));
+        }
+        self.apply(Command::Connect {
+            index: self.connections.len(),
+            connection,
+        })
+    }
+
+    /// Remove the connection at `index`. One undo step.
+    pub fn disconnect(&mut self, index: usize) -> Result<(), EditorError> {
+        let connection = self
+            .connections
+            .get(index)
+            .cloned()
+            .ok_or(EditorError::UnknownNode)?;
+        self.apply(Command::Disconnect { index, connection })
+    }
+
+    /// An instance root's overrides (E4): each property it holds at a
+    /// value other than the nested scene's root, with that scene's
+    /// value. Empty for any other node.
+    pub fn overrides(&self, id: NodeId) -> Vec<(&'static str, Variant)> {
+        let Some(base) = self.origins.get(&id).and_then(|o| o.instance.as_ref()) else {
+            return Vec::new();
+        };
+        let Ok(props) = self.properties(id) else {
+            return Vec::new();
+        };
+        props
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let was = base.properties.get(k)?;
+                (was != &v).then(|| (k, was.clone()))
+            })
+            .collect()
+    }
+
+    /// Put an instance root's `key` back to the nested scene's value.
+    pub fn reset_override(&mut self, id: NodeId, key: &str) -> Result<(), EditorError> {
+        let base = self
+            .overrides(id)
+            .into_iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v)
+            .ok_or_else(|| EditorError::UnknownProperty(key.to_string()))?;
+        self.set_property(id, key, &base)
+    }
+
+    // --- Gestures and the clipboard (E3) ---
+
+    /// Set `key` on `id` as part of the open gesture (a drag), opening
+    /// one if needed: the node changes now, the undo stack at
+    /// [`Self::end_gesture`].
+    pub fn gesture_set(&mut self, id: NodeId, key: &str, v: &Variant) -> Result<(), EditorError> {
+        self.unlocked(id)?;
+        let node = self.tree.get_mut(id).ok_or(EditorError::UnknownNode)?;
+        let key = node
+            .property_list()
+            .iter()
+            .copied()
+            .find(|&k| k == key)
+            .ok_or_else(|| EditorError::UnknownProperty(key.to_string()))?;
+        let before = node
+            .get_property(key)
+            .ok_or_else(|| EditorError::UnknownProperty(key.to_string()))?;
+        if !node.set_property(key, v) {
+            return Err(EditorError::Rejected(key.to_string()));
+        }
+        if !self.gesture.iter().any(|(n, k, _)| *n == id && *k == key) {
+            self.gesture.push((id, key, before));
+        }
+        Ok(())
+    }
+
+    /// A gesture is open.
+    pub fn in_gesture(&self) -> bool {
+        !self.gesture.is_empty()
+    }
+
+    /// Record the open gesture as one undo step: `false` if it changed
+    /// nothing.
+    pub fn end_gesture(&mut self) -> bool {
+        let touched = std::mem::take(&mut self.gesture);
+        let mut commands: Vec<Command> = touched
+            .into_iter()
+            .filter_map(|(node, key, before)| {
+                let after = self.tree.get(node)?.get_property(key)?;
+                (after != before).then_some(Command::SetProperty {
+                    node,
+                    key,
+                    before,
+                    after,
+                })
+            })
+            .collect();
+        match commands.len() {
+            0 => return false,
+            1 => self.record(commands.pop().unwrap_or(Command::Batch(Vec::new()))),
+            _ => self.record(Command::Batch(commands)),
+        }
+        true
+    }
+
+    /// Put back what the open gesture changed (Escape during a drag).
+    pub fn cancel_gesture(&mut self) {
+        for (node, key, before) in std::mem::take(&mut self.gesture).into_iter().rev() {
+            if let Some(n) = self.tree.get_mut(node) {
+                n.set_property(key, &before);
+            }
+        }
+    }
+
+    /// Set several properties as one undo step (a nudge of a selection).
+    pub fn set_properties(
+        &mut self,
+        edits: &[(NodeId, &str, Variant)],
+    ) -> Result<bool, EditorError> {
+        self.end_gesture();
+        for (id, key, v) in edits {
+            if let Err(e) = self.gesture_set(*id, key, v) {
+                self.cancel_gesture();
+                return Err(e);
+            }
+        }
+        Ok(self.end_gesture())
+    }
+
+    /// `ids` as clips for [`Self::paste`]: an instance root by its path
+    /// and values, any other node with its subtree (instances in it stay
+    /// instances).
+    pub fn copy(&self, ids: &[NodeId]) -> Result<Vec<Clip>, EditorError> {
+        let mut clips = Vec::new();
+        for &id in ids {
+            self.live(id)?;
+            if id == self.root {
+                return Err(EditorError::IsRoot);
+            }
+            let node = self.tree.get(id).ok_or(EditorError::UnknownNode)?;
+            if let Some(path) = self.instance_of(id) {
+                let values = node
+                    .property_list()
+                    .iter()
+                    .filter_map(|&k| Some((k, node.get_property(k)?)))
+                    .collect();
+                clips.push(Clip::Instance {
+                    path: path.to_string(),
+                    name: node.name().to_string(),
+                    values,
+                    script: self.tree.script(id).cloned().map(fresh_script),
+                    groups: self.tree.groups_of(id).to_vec(),
+                });
+            } else {
+                let scene = self.base.resave_with(
+                    &self.tree,
+                    id,
+                    &self.classes,
+                    &self.origins,
+                    &self.connections,
+                )?;
+                clips.push(Clip::Tree(scene));
+            }
+        }
+        Ok(clips)
+    }
+
+    /// Add `clips` under `parent`, each moved by `offset` (when it has a
+    /// `position`), named so no sibling shares a name: one undo step.
+    pub fn paste(
+        &mut self,
+        parent: NodeId,
+        clips: &[Clip],
+        offset: Vec2,
+    ) -> Result<Vec<NodeId>, EditorError> {
+        self.open_parent(parent)?;
+        let mut commands = Vec::new();
+        let mut added = Vec::new();
+        let mut index = self.tree.children(parent).len();
+        let undo = |doc: &mut Self, commands: &[Command]| {
+            for c in commands.iter().rev() {
+                let _ = c.run(&mut doc.tree, &mut doc.connections, false);
+            }
+        };
+        for clip in clips {
+            let built = self.build_clip(clip);
+            let (id, path) = match built {
+                Ok(b) => b,
+                Err(e) => {
+                    undo(self, &commands);
+                    return Err(e);
+                }
+            };
+            let base = self
+                .tree
+                .get(id)
+                .map_or_else(|| "Node".to_string(), |n| n.name().to_string());
+            let name = self.copy_name(parent, &base);
+            if let Some(node) = self.tree.get_mut(id) {
+                node.set_name(name);
+                if offset != Vec2::ZERO
+                    && let Some(p) = node.get_property("position").and_then(|v| v.as_vec2())
+                {
+                    node.set_property("position", &Variant::Vec2(p + offset));
+                }
+            }
+            let cmd = match path {
+                Some(path) => Command::AddInstance {
+                    node: id,
+                    parent,
+                    index,
+                    path,
+                },
+                None => Command::AddNode {
+                    node: id,
+                    parent,
+                    index,
+                },
+            };
+            if let Err(e) = cmd.run(&mut self.tree, &mut self.connections, true) {
+                undo(self, &commands);
+                return Err(e);
+            }
+            commands.push(cmd);
+            added.push(id);
+            index += 1;
+        }
+        match commands.len() {
+            0 => {}
+            1 => self.record(commands.remove(0)),
+            _ => self.record(Command::Batch(commands)),
+        }
+        Ok(added)
+    }
+
+    /// Build a clip's nodes, detached: the root, and the instance path
+    /// for an instance.
+    fn build_clip(&mut self, clip: &Clip) -> Result<(NodeId, Option<String>), EditorError> {
+        match clip {
+            Clip::Instance {
+                path,
+                name,
+                values,
+                script,
+                groups,
+            } => {
+                let assets = self.assets.as_ref().ok_or(EditorError::NoAssets)?;
+                let t =
+                    self.base
+                        .instantiate_instance(path, &self.classes, assets, &mut self.tree)?;
+                if let Some(node) = self.tree.get_mut(t.root) {
+                    node.set_name(name.clone());
+                    for (k, v) in values {
+                        node.set_property(k, v);
+                    }
+                }
+                if let Some(script) = script {
+                    self.tree.set_script(t.root, script.clone());
+                }
+                for group in groups {
+                    self.tree.add_to_group(t.root, group);
+                }
+                self.origins.extend(t.origins);
+                Ok((t.root, Some(path.clone())))
+            }
+            Clip::Tree(scene) => {
+                let source = self
+                    .assets
+                    .as_ref()
+                    .map(|a| a as &dyn ember_scene::SceneSource);
+                let t = scene.instantiate_tracked_with(&self.classes, source, &mut self.tree)?;
+                self.origins.extend(t.origins);
+                Ok((t.root, None))
+            }
+        }
+    }
+
+    /// Copy `ids` and paste each beside itself, under its own parent:
+    /// one undo step. The copies come back in order.
+    pub fn duplicate(&mut self, ids: &[NodeId]) -> Result<Vec<NodeId>, EditorError> {
+        let mut by_parent: Vec<(NodeId, Vec<NodeId>)> = Vec::new();
+        for &id in ids {
+            let parent = self.tree.parent(id).ok_or(EditorError::IsRoot)?;
+            match by_parent.iter_mut().find(|(p, _)| *p == parent) {
+                Some((_, list)) => list.push(id),
+                None => by_parent.push((parent, vec![id])),
+            }
+        }
+        let start = self.cursor;
+        let mut out = Vec::new();
+        for (parent, list) in by_parent {
+            let clips = self.copy(&list)?;
+            out.extend(self.paste(parent, &clips, Vec2::ZERO)?);
+        }
+        // Several parents: fold their pastes into one step.
+        if self.cursor > start + 1 {
+            let folded: Vec<Command> = self.history.drain(start..self.cursor).collect();
+            self.cursor = start;
+            self.push(Command::Batch(folded));
+        }
+        Ok(out)
+    }
+
+    /// Remove several nodes as one undo step (a multi-selection).
+    pub fn remove_nodes(&mut self, ids: &[NodeId]) -> Result<(), EditorError> {
+        // Skip nodes under another removed node: they go with it.
+        let tops: Vec<NodeId> = ids
+            .iter()
+            .copied()
+            .filter(|&id| {
+                !std::iter::successors(self.tree.parent(id), |&p| self.tree.parent(p))
+                    .any(|p| ids.contains(&p))
+            })
+            .collect();
+        let mut commands = Vec::new();
+        for id in tops {
+            let (parent, index) = match self.place(id) {
+                Ok(p) => p,
+                Err(e) => {
+                    for c in commands.iter().rev() {
+                        let _ = Command::run(c, &mut self.tree, &mut self.connections, false);
+                    }
+                    return Err(e);
+                }
+            };
+            let cmd = Command::RemoveNode {
+                node: id,
+                parent,
+                index,
+            };
+            cmd.run(&mut self.tree, &mut self.connections, true)?;
+            commands.push(cmd);
+        }
+        match commands.len() {
+            0 => {}
+            1 => self.record(commands.remove(0)),
+            _ => self.record(Command::Batch(commands)),
+        }
+        Ok(())
     }
 
     /// Remove `id` and its subtree (undo puts them back).
@@ -831,8 +1596,11 @@ impl Document {
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<(), EditorError> {
         self.end_stroke();
         let path = path.as_ref();
-        let text = self.to_scene()?.to_ron();
-        std::fs::write(path, text)
+        let mut text = self.to_scene()?.to_ron();
+        if self.final_newline && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        ember_assets::storage::write_file(path, text.as_bytes())
             .map_err(|e| EditorError::Io(format!("{}: {e}", path.display())))?;
         self.path = Some(path.to_path_buf());
         self.saved_at = Some(self.cursor);
@@ -907,6 +1675,42 @@ impl Document {
         Ok(changed)
     }
 
+    /// The autotile rule of `map`'s tile set, if it has one.
+    pub fn autotile(&self, map: NodeId) -> Option<ember_scene::Autotile> {
+        self.tile_map(map)?.tile_set()?.autotile.clone()
+    }
+
+    /// Paint terrain at `(col, row)` of `map` with its tile set's
+    /// autotile rule (ADR-079), as part of the open stroke: `on` makes
+    /// the cell terrain, otherwise empties it, and the cell and its
+    /// terrain neighbours take the tile their neighbours call for.
+    /// `Ok(false)` when nothing changed. Errors with `NoAutotile` when
+    /// the set has no rule.
+    pub fn paint_terrain(
+        &mut self,
+        map: NodeId,
+        col: usize,
+        row: usize,
+        on: bool,
+    ) -> Result<bool, EditorError> {
+        self.live(map)?;
+        self.unlocked(map)?;
+        let tiles = self.tile_map(map).ok_or(EditorError::NotATileMap)?;
+        let rule = self.autotile(map).ok_or(EditorError::NoAutotile)?;
+        let before = tiles.get_property_rows();
+        if self.stroke.as_ref().is_some_and(|s| s.map != map) {
+            self.end_stroke();
+        }
+        let changed = self
+            .tree
+            .get_as_mut::<TileMap>(map)
+            .is_some_and(|m| !m.paint_terrain(&rule, col, row, on).is_empty());
+        if changed && self.stroke.is_none() {
+            self.stroke = Some(Stroke { map, before });
+        }
+        Ok(changed)
+    }
+
     /// Close the open stroke: one undoable `SetProperty` on the map's
     /// `rows` if the cells changed. `true` if a command was pushed.
     pub fn end_stroke(&mut self) -> bool {
@@ -970,6 +1774,21 @@ impl Document {
     pub fn classes(&self) -> &ClassDB {
         &self.classes
     }
+}
+
+/// The folder holding `game.eproject` at or above `scene`'s folder: the
+/// project the scene belongs to, whose paths (`art/…`, `tiles/…`) its
+/// nodes name.
+pub fn project_root(scene: &Path) -> Option<PathBuf> {
+    let dir = scene.parent()?;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    dir.ancestors()
+        .find(|d| d.join(ember_assets::project::PROJECT_FILE).is_file())
+        .map(Path::to_path_buf)
 }
 
 /// [`Document::resolve_tile_sets`] for any tree (the play tree too):

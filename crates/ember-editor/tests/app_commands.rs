@@ -1,10 +1,12 @@
 //! The editor window, headless: shortcuts, outline Add / Delete /
 //! Rename, and the unsaved-changes dialog (ADR-045).
 
+mod nodes;
+
 use ember_core::MainLoop;
 use ember_core::math::Rect;
+use ember_editor::Document;
 use ember_editor::app::{EditorApp, Inspector, Outline, Toolbar, build_tree, panel};
-use ember_editor::{Document, nodes};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};

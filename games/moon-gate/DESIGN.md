@@ -107,6 +107,14 @@ the solver and the tests all work on the same text form. In the game, the
 scenes are embedded with `include_str!`; in the editor, they are read from
 `scenes/`. `actions.ron` holds the input.
 
+`game.eproject` is the project file: the name, the window, the virtual
+resolution, the first scene (`scenes/main.escene`, which holds the
+`Title`) and the action map. `scene::run()` hands it to
+`ember::ProjectRun` with the game's classes, and adds the persistent
+`Progress`, which a scene file cannot hold. The project's files are
+embedded too, so the released binaries and the web build read no
+folder.
+
 ## Look, motion and sound
 
 Everything is made in code; the game loads no image or sound file.
@@ -146,7 +154,7 @@ Ember has a transform hierarchy.
   then quits. After the last level, the level select, to see the stars.
 - **Progress** (`src/progress.rs`): a persistent node that survives scene
   changes and saves the best count per level and the sound switch through
-  `ember::stdlib::storage`, on every change (`progress.ron` natively,
+  `ember::assets::storage`, on every change (`progress.ron` natively,
   `localStorage` on the web). It also owns the textures and sounds, made
   once.
 - The menus are built in code, not in `.escene` files: they hold no layout

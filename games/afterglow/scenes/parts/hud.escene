@@ -1,0 +1,76 @@
+(
+    format: 1,
+    uid: "uid://afterglow_part_hud",
+    nodes: [
+        (
+            name: "Hud",
+            class: "Node2D",
+            script: "scripts/hud.luau",
+            properties: {
+                "height": Int(180),
+                "width": Int(320),
+                "z": Float(20.0),
+            },
+        ),
+        (
+            name: "Embers",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Left"),
+                "color": Color(1.0, 0.8, 0.4, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(6.0, 6.0),
+                "text": String(""),
+            },
+        ),
+        (
+            name: "Rate",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Left"),
+                "color": Color(0.85, 0.7, 0.55, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(6.0, 16.0),
+                "text": String(""),
+            },
+        ),
+        (
+            name: "Clock",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Right"),
+                "color": Color(0.9, 0.86, 0.8, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(314.0, 6.0),
+                "text": String(""),
+            },
+        ),
+        (
+            name: "Best",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Right"),
+                "color": Color(0.7, 0.64, 0.6, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(314.0, 16.0),
+                "text": String(""),
+            },
+        ),
+        (
+            name: "Hint",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(0.8, 0.74, 0.7, 1.0),
+                "font_size": Float(8.0),
+                "position": Vec2(160.0, 60.0),
+                "text": String(""),
+            },
+        ),
+    ],
+)

@@ -1,101 +1,153 @@
 # The editor
 
-The editor opens a game's `.escene` files, edits them, plays them, and
-saves them back unchanged except for what you edited. It is a library: a
-game plugs its own node classes into it (see "Plugging in a game" below).
+The editor makes a game from start to finish: scenes, scripts, sprites,
+tiles, input, and an export to ship. It also edits the scenes of a game
+written in Rust.
 
 ```sh
-make edit                                                    # Moon Gate, level 1-01
-make edit GAME_SCENE=games/moon-gate/scenes/levels/2-01.escene
+make start      # New Game…, Open Game…, your recent games
+make editor     # a copy of the player demo
+make edit-afterglow   # Afterglow, a game with no Rust
+make edit       # Moon Gate, a Rust game, on level 1-01
 ```
 
-![The editor with a Moon Gate level open](media/editor.png)
+![The editor with Afterglow's title screen open](media/editor.png)
 
 ## The window
 
 - **Menu bar**: File, Edit, Node, Run, Tools. Each item shows its
   shortcut.
-- **Toolbar**: Open, Save (with a dot when there are unsaved changes),
-  Undo, Redo, Add Node, Delete, and Play / Stop on the right.
+- **Toolbar**: open, save, undo, redo, add, delete, and Play / Stop.
 - **Left dock**, three tabs:
-  - **Scene**: the node tree, indented by depth, with each node's class.
-    Click a row to select it. The Move buttons at the bottom reorder the
-    selected node.
-  - **Add Node**: the game's node classes. A click adds one under the
-    selected node.
-  - **Scenes**: every scene in the game's `scenes/` folder. Open one, or
-    **Place** it as an instance in the open scene.
-- **Preview**: the scene, drawn by the nodes themselves. The Scene / Game
-  tabs switch between editing and playing. Click a node to select it.
-- **Inspector** (right dock): the selected node's name (Rename), its
-  class, and every exported property, typed: numbers, text, checkboxes,
-  vectors, colours, and dropdowns for enum exports.
-- **Status bar**: the last message on the left; the selection, its class
-  and the node count on the right. It turns green while playing.
+  - **Scene**: the node tree.
+  - **Add Node**: the built-in nodes by group, then the game's own.
+  - **Project**: the game's files.
+- **Preview**, in the middle. **Scene** edits and **Game** plays; scripts,
+  sprite sheets and tile sets open in tabs beside them.
+- **Inspector** (right dock): the selected node.
+- **Status bar**: the last message, and what is selected.
 
-## Editing
+## Games and files
 
+**File > New Game…** makes a project folder from a template, **Empty** or
+**Platformer**. **File > Project Settings…** sets its name, window, first
+scene and input map: "+ Key" and "+ Pad" bind the next thing you press.
+
+The **Project** tab lists the folder's files. A double click opens one.
+
+- **+ Scene**, **+ Script**, **+ Folder** and **Import** add files.
+- **Rename** also moves a file, and updates the paths in scenes and scripts
+  that name it.
+- **Delete** moves a file to the system's trash (on Windows, to a `.trash`
+  folder in the project), and says how many files still use it.
+- **Drag** an image, a sound or a scene onto the preview to add it there.
+- An image has a **Filter** (sharp or smooth); a sound has a volume and a
+  loop switch. **→ OGG** converts WAV files to much smaller OGG ones.
+
+## Editing a scene
+
+- **Select** with a click in the preview or the tree; Shift-click adds to
+  the selection.
+- **Move** (W), **Rotate** (E) and **Scale** (R) with the handles. Shift
+  snaps. Arrows nudge by one pixel. G shows the grid, F frames the whole
+  scene.
 - **Properties**: edit a field in the inspector and press Enter. A value
-  that does not fit the property's type is refused, with a message.
-- **Add, delete, rename**: Add Node (A), Delete (Del), Rename (F2).
-- **Move in the tree**: Node → Move Up, Move Down, Indent (into the node
-  above), Outdent (to the parent's level).
-- **Undo and redo** cover every edit, including a whole paint stroke as one
-  step.
+  that does not fit its type is refused, with a message.
+- **Scripts**: attach one in the inspector; its `export` values appear as
+  fields.
+- **Groups and signals** have their own sections: connect a node's signal
+  to a script's function without writing the connection by hand.
+- **Undo and redo** cover every edit. A drag is one step.
 
-## The tile brush
+**Instances.** Drag a scene from the Project tab, or use **Place**, to put
+a copy of it in the open scene. The copy saves only what you change on it,
+so editing the original changes every copy. Changed values are marked `•`.
 
-Select a `TileMap` node and the palette appears over the preview: the
-tools, and the tile set's tiles.
+## Tiles
 
-- **Paint** (B): pick a tile, then drag on the board. Right-drag erases.
-- **Erase** (E): drag to clear cells.
-- **Pick** (I): click a cell to select its tile.
-- **Select** (Esc): back to selecting nodes.
+Select a `TileMap` and its tiles appear under the preview.
 
-A drag is one stroke and one undo step.
+- **Paint** (B): pick a tile and drag. Right-drag erases.
+- **Erase** (E) and **Pick** (I). With a map selected, E erases instead of
+  rotating.
+- **Terrain**: when the tile set has an autotile rule, paint shapes and the
+  edges choose themselves.
 
-## Instances
+An `.etileset` opens in its own tab: cut the atlas into tiles, name them,
+say which are solid, and set the autotile rule. An `.esprites` file does
+too: cut a sheet into frames and make clips from them.
 
-The Scenes tab lists the game's scenes. **Place** a scene (a lantern, a
-stone), then click the board to drop it; on a `TileMap` it snaps to the
-cells. Escape cancels. A placed scene is saved as an `instance:` entry,
-with only the properties you changed, so editing the original scene
-changes every copy.
+![The sprite sheet editor: frames on the left, the clip playing on the right](media/editor-sprites.png)
 
-## Play and Stop
+## Scripts
 
-**F5** (or Play) runs the open scene in the preview, with the game's input
-actions: the arrows move Moon Gate's spirit, and Enter goes on to the next
-level after a win. **F5** or **Escape** stops. Play runs on a copy built
-from the document, so Stop leaves the scene, the undo history and the
-selection exactly as they were.
+A `.luau` file opens in the **Script** tab, with colouring, find and undo.
+An error that stops a script from compiling is shown under the code. You
+can keep using your own editor: a file changed outside is read again.
+
+![A script open beside the node that runs it](media/editor-script.png)
+
+[The Luau API](../crates/ember-script/API.md) lists what a script can call.
+
+## Play
+
+**F5** plays the game from its first scene, **F6** the open scene. F5 or
+Escape stops. Play runs on a copy, so the scene and the undo history stay
+as they were.
+
+- The **Output** panel shows what scripts print and their errors. **Open**
+  goes to the line.
+- Save a script while playing and the running game takes the new code; its
+  nodes keep their values. Textures and sounds reload too.
+- A played project uses the game's real save folder.
+- A script that runs for 5 seconds without stopping is stopped, with an
+  error.
+- Text with no font of its own is drawn in the editor's font, so it looks
+  a little different from the game.
+
+![Afterglow playing inside the editor](media/editor-play.png)
+
+## Export
+
+**File > Export for Desktop** and **Export for Web** write to the game's
+`export/` folder. They copy players built beforehand, found next to the
+editor, so build both once and start that editor:
+
+```sh
+cargo build --release -p ember-editor -p ember-player
+target/release/ember-editor
+```
+
+A desktop export is for the system it was made on. For the web player, see
+[web-build.md](web-build.md): build any project with `make player-web`,
+then copy the `.html`, `.wasm` and `.js` files at the top of that build to
+`target/release/web-player/`.
 
 ## Saving
 
-**Ctrl+S** (⌘S on macOS) saves the scene in place: it is a source file,
-and `git diff` shows exactly what changed. Quitting with unsaved changes
-asks first: Save and quit, Don't save, or Cancel.
+**Ctrl+S** (⌘S on macOS) saves in place, and `git diff` shows exactly what
+changed. Closing with unsaved changes asks first.
 
 ## Shortcuts
 
 | Key | Does |
 |---|---|
+| Ctrl/⌘ + Shift + N, Ctrl/⌘ + Shift + O | New Game, Open Game |
+| Ctrl/⌘ + O | Open a scene |
 | Ctrl/⌘ + S | Save |
-| Ctrl/⌘ + Z | Undo |
-| Ctrl/⌘ + Shift + Z, Ctrl/⌘ + Y | Redo |
-| Ctrl/⌘ + O | Open a scene (Scenes tab) |
-| A | Add Node |
-| F2 | Rename |
-| Del | Delete |
+| Ctrl/⌘ + Z, Ctrl/⌘ + Shift + Z | Undo, Redo |
+| Ctrl/⌘ + C, V, D | Copy, Paste, Duplicate |
+| A / F2 / Del | Add Node / Rename / Delete |
+| W / E / R | Move / Rotate / Scale |
+| G / F | Show the grid / Frame the whole scene |
 | B / E / I | Paint / Erase / Pick, with a `TileMap` selected |
-| F5 | Play / Stop |
-| Esc | Close a menu, cancel placing, leave a brush tool, stop playing, or quit |
+| F5 / F6 | Play the game / Play this scene |
+| Esc | Close a menu, cancel, leave a tool, stop playing, or quit |
 
-## Plugging in a game
+## Plugging in a Rust game
 
-The editor knows only the classes a game gives it. A game adds
-`ember-editor` as a dev-dependency:
+The editor knows the built-in nodes and the classes a game gives it. A Rust
+game adds `ember-editor` as a dev-dependency:
 
 ```toml
 [dev-dependencies]
@@ -121,5 +173,5 @@ Then `cargo run -p my-game --example edit -- games/my-game/scenes/main.escene`
 the editor.
 
 The editor draws a node through the node's own `draw`. For the preview to
-outline and pick a node, give it an exported `position` (and a `size` if
-it covers more than a point).
+outline and pick a node, give it a place (`#[transform]`, or an exported
+`position`) and a `size` if it covers more than a point.
