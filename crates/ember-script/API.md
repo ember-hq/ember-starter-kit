@@ -18,13 +18,25 @@ function physics_process(self, dt) end      -- every fixed step (1/60 s)
 function jump(self, height) end             -- your own: self:jump(3), other:call("jump", 3)
 ```
 
+In an `export` table written over several lines, a `--` comment after a
+field, or on the lines just above it, says what the field does: the
+inspector shows it when the pointer rests on the field.
+
+```lua
+export = {
+    -- How fast it runs, in pixels a second.
+    speed = 120,
+    lives = 3,  -- lost on a hit; at 0 the game ends
+}
+```
+
 An error stops that node's script (the node goes on without it) and is
 reported once as `path:line: message`. While playing in the editor, saving
 the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require` and `storage` work anywhere.
+`int`, `print`, `require`, `storage` and `saves` work anywhere.
 
 ## Globals
 
@@ -45,10 +57,16 @@ The game's actions (`actions.ron`) and the pointer.
 | `input.pressed(action) → bool` | The action went down this frame. |
 | `input.down(action) → bool` | The action is held. |
 | `input.released(action) → bool` | The action went up this frame. |
-| `input.axis(negative, positive) → number` | -1 to 1 from two actions. |
+| `input.axis(negative, positive) → number` | -1 to 1 from two actions: anything in between from a stick. |
 | `input.vector(left, right, up, down) → vector` | A direction of length at most 1 from four actions. |
 | `input.pointer() → vector` | The mouse or first touch, in screen units. |
 | `input.pointer_world() → vector` | The pointer in world units, through the camera. |
+| `input.touches() → {{ id, position, phase }}` | Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse. |
+| `input.pasted() → string?` | The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own. |
+| `input.strength(action) → number` | How strongly an action is held, 0 to 1: 1 from a key or a button, how far a bound stick is pushed past the map's dead zone. |
+| `input.stick(side) → vector` | The `"left"` or `"right"` stick, each part -1 to 1, `y` down like the screen, with no dead zone. With several pads, the one pushed furthest. |
+| `input.trigger(side) → number` | How far the `"left"` or `"right"` trigger is pulled, 0 to 1. |
+| `input.gamepads() → {string}` | The names of the pads plugged in, oldest first; empty without one. Every pad drives the same actions. In a browser a pad shows once one of its buttons is pressed. |
 
 ## `tree`
 
@@ -65,6 +83,9 @@ The scene tree: finding, spawning, scenes, pause.
 | `tree.is_paused() → bool` | Whether the tree is paused. |
 | `tree.set_time_scale(scale)` | Multiplies every `dt` and the clock: 0.5 is slow motion. Negative is 0. |
 | `tree.time_scale() → number` | The time scale (1 by default). |
+| `tree.view_size() → vector` | The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window. |
+| `tree.set_shadows(on)` | Turns every light's shadows off (`false`) or back on, through scene changes: for a game's settings or a slow machine. A `Light2D` casts them only if its own `shadows` are on. |
+| `tree.shadows() → bool` | Whether lights may cast shadows (`true` unless turned off). |
 
 ## `audio`
 
@@ -73,6 +94,16 @@ Sounds.
 | Call | |
 |---|---|
 | `audio.play(clip, volume?, pitch?)` | Plays a sound file once. Clips load on first use and stay loaded. |
+| `audio.set_master_volume(volume)` | The volume of every sound and music, 0 to 1. |
+| `audio.master_volume() → number` | The volume of every sound and music (1 by default). |
+
+## `physics`
+
+Asking what is there. World points; bodies are where the last physics step left them.
+
+| Call | |
+|---|---|
+| `physics.ray(from, to, mask?) → hit?` | The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default). |
 
 ## `time`
 
@@ -84,6 +115,46 @@ The tree's clock.
 | `time.delta() → number` | This step's `dt`. |
 | `time.frame() → integer` | Frames since the tree started. |
 
+## `perf`
+
+The profiler (v0.4 D3): where the last frame's time went, in milliseconds. Reading it turns it on; the editor's Profiler tab shows the same.
+
+| Call | |
+|---|---|
+| `perf.frame() → table` | The last frame: `total`, `scripts`, `physics`, `process`, `ui` and `draw` in milliseconds (the CPU's), `fps`, `draw_calls` (requests to the renderer) and `nodes`. Zeros until a frame has been timed. |
+| `perf.scripts(n?) → { {path, ms, calls} }` | The scripts that ran in the last frame, slowest first (the first `n`). A handler a script ran counts for its own script. |
+| `perf.slowest() → {path, ms, calls}?` | The last frame's slowest script, or `nil`. |
+| `perf.stop()` | Turn the profiler off again (reading turns it on). |
+| `perf.clock() → number?` | Seconds from a fixed start, to time a piece of code: `local t = perf.clock()`… `perf.clock() - t`. `nil` on the web before the window opened. |
+
+## `window`
+
+The game's window: windowed or fullscreen (ADR-093).
+
+| Call | |
+|---|---|
+| `window.set_fullscreen(on)` | Fullscreen (`true`) or a window, after this frame. On the web, after the player's next click or key if the page may not yet. The editor's Play stays in its window. |
+| `window.is_fullscreen() → boolean` | Whether the game fills the screen. On the web, Escape leaves fullscreen and this sees it. |
+
+## `clipboard`
+
+The system clipboard. What the player pastes is `input.pasted()`.
+
+| Call | |
+|---|---|
+| `clipboard.copy(text)` | Puts `text` on the system clipboard after this frame: a save code to paste elsewhere. On the web, after the player's next click or key if the page may not yet. |
+
+## `files`
+
+Text files: a save written to the player's Downloads folder (a download on the web), and files the player drops on the window or picks on the web.
+
+| Call | |
+|---|---|
+| `files.export(name, text)` | Saves `text` as a file after this frame: in the player's Downloads folder (never over a file: `save (2).txt`), or as a download on the web. Only a file name, no folder. |
+| `files.exported() → path?, error?` | On the frame after `files.export`: where the file went (its path, or its name on the web), or why it failed. `nil, nil` on other frames. |
+| `files.pick(accept?) → boolean` | Opens the browser's file picker (`accept`, e.g. `".txt"`) and answers `true`; the file comes in through `files.opened()`. Answers `false` on the desktop, where there is no picker: ask the player to drop the file on the window. |
+| `files.opened() → {{ name, text }}` | The text files the player dropped on the window or picked this frame, oldest first. Files over 4 MB or not text are left out. |
+
 ## `storage`
 
 The game's saves: `localStorage` on the web, a file per key natively (ADR-080). Works outside callbacks too.
@@ -94,6 +165,21 @@ The game's saves: `localStorage` on the web, a file per key natively (ADR-080). 
 | `storage.set(key, value) → bool` | Saves a number, string, bool, vector or table of them; `nil` removes. `false` when the write failed. |
 | `storage.remove(key) → bool` | Removes a saved value. `false` when the write failed. |
 | `storage.has(key) → bool` | Whether a value is saved under `key`. |
+
+## `saves`
+
+The save kit on the same store (ADR-094): each save checked, with rolling backups, a version and steps from older ones, and a save code to copy or keep as a file. Works outside callbacks too.
+
+| Call | |
+|---|---|
+| `saves.setup({ version, backups, every, migrate })` | Once, before the first save: the data's `version` (1), how many `backups` each slot keeps (3, at most 9), how many writes from one backup to the next (`every`, 1; the first write of a session always makes one), and `migrate`, the function that makes each version from the one before: `{ [2] = function(d) d.wings = {} end }`. |
+| `saves.write(slot, data) → bool` | Writes `data` (what `storage` carries) to `slot` (1 to 56 letters, digits, `-` or `_`), sealed with a checksum and the version. The save before it rolls back as backup 1 when one is due. `false` when the write failed. |
+| `saves.read(slot) → data?, damaged` | The newest save of `slot` that is whole, brought up to the version through `migrate`; else its first whole backup, and `damaged` is `true` (the damaged one is kept as `<slot>.bad`). `nil, false` when there is none. A save made by a newer build is not read, and stays as a backup. |
+| `saves.backup(slot, n) → data?` | Backup `n` of `slot` (1 is the newest), brought up to the version: to show its play time or level before restoring it. |
+| `saves.restore(slot, n) → bool` | Puts backup `n` back in `slot`. What was in the slot becomes backup 1, so nothing is lost. |
+| `saves.erase(slot) → bool` | Removes the slot, its backups and its damaged copy: a "delete this save" button. |
+| `saves.code(slot) → string?` | The save of `slot` as one line (`EMBER1.…`), to copy (`clipboard.copy`) or keep as a file (`files.export`). |
+| `saves.import(slot, code) → bool, error?` | Writes a save code (pasted, or a file's text) into `slot`; spaces and line breaks in it do not matter. The save it replaces becomes backup 1. `false` and why when it is damaged, another game's, or from a newer build. |
 
 ## Nodes
 
@@ -116,11 +202,47 @@ node. The engine warns about it once; rename the export (`deck_width`).
 | `h:connect(source, signal, method)` | Calls `h`'s function `method` when `source` (a node or a path from `h`) emits `signal`. |
 | `h:free()` | Removes the node and its children at the end of the pass. |
 | `h:is_valid() → bool` | Whether the node is still in the tree. |
-| `h:set_process_mode(mode)` | `"inherit"` (the default), `"pausable"` or `"always"`: whether the node runs while the tree is paused. Children inherit it. |
+| `h:set_process_mode(mode)` | `"inherit"` (the default), `"pausable"` or `"always"`: whether the node runs while the tree is paused. `"disabled"` stops it and everything under it, paused tree or not (the editor's pause toggle). Children inherit it. |
+| `h:process_mode() → string` | The node's own mode: `"inherit"`, `"pausable"`, `"always"` or `"disabled"`. Saved in the scene. |
 | `h:move_and_slide() → bool` | A `KinematicBody2D` moves by its `velocity` for this step, sliding along what it hits. Whether it hit anything. |
 | `h:is_on_floor() → bool` | A `KinematicBody2D` touched a floor in its last `move_and_slide`. |
 | `h:is_on_wall() → bool` | A `KinematicBody2D` touched a wall in its last `move_and_slide`. |
 | `h:is_on_ceiling() → bool` | A `KinematicBody2D` touched a ceiling in its last `move_and_slide`. |
+| `h:node_name() → string` | The node's name in the scene. |
+| `h:parent() → node?` | The node above, or `nil` for the root. |
+| `h:children() → {node}` | The nodes right under it, in order. |
+| `h:global_position() → vector` | Where the node is in the world, its parents' places counted. |
+| `h:groups() → {string}` | The groups the node is in. |
+| `h:is_in_group(name) → bool` | Whether the node is in the group. |
+| `h:add_to_group(name) → bool` | Puts the node in a group. `false` if it was in it already. |
+| `h:remove_from_group(name) → bool` | Takes the node out of a group. `false` if it was not in it. |
+| `h:material_param(name) → value` | A node that draws (`Sprite`, `Shape2D`, `ScreenEffect`, …): its material's parameter, as set or the shader's default. |
+| `h:set_material_param(name, value)` | Sets its material's parameter (`sprite:set_material_param("progress", 0.5)`); `nil` puts back the shader's default. An error for a name or a kind the shader does not have. |
+
+## Methods of one class
+
+On a node of that class only. A script's own field or function of the same name comes first.
+
+| Class | Method | |
+|---|---|---|
+| Timer | `timer:start(seconds?)` | Counts down from the start: `seconds` (kept as its `wait_time`), or its `wait_time`. |
+| Timer | `timer:stop()` | Stops it; no `timeout`. |
+| Timer | `timer:time_left() → number` | Seconds to the next `timeout`; 0 when stopped. |
+| Tween | `tween:play()` | Plays it from the start. A `from` left empty starts where the property is now. Its `property` may name a material's parameter: `tween.property = "material_params/progress"`. |
+| Tween | `tween:stop()` | Stops it where it is; no `tween_finished`. |
+| Tween | `tween:is_playing() → bool` | Whether it is moving (or about to). |
+| AnimatedSprite | `sprite:play(clip?)` | Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have. |
+| AnimatedSprite | `sprite:restart()` | Plays the clip again from its first frame. |
+| AnimatedSprite | `sprite:stop()` | Stops on the clip's first frame. |
+| AnimatedSprite | `sprite:is_playing() → bool` | Whether the clip is moving. |
+| AnimatedSprite | `sprite:is_finished() → bool` | Whether a clip that does not loop has reached its end. |
+| Particles2D | `particles:restart()` | Clears the particles and emits again: how a `one_shot` fires once more. |
+| AudioPlayer | `sound:play()` | Plays its clip from the start, over any playing. |
+| AudioPlayer | `sound:stop()` | Stops the last one played. |
+| MusicPlayer | `music:play()` | Starts it, over `fade_in`. Its `volume` may change while it plays. |
+| MusicPlayer | `music:stop()` | Stops it, over `fade_out`. |
+| MusicPlayer | `music:is_playing() → bool` | Whether it plays, or is waiting for its clip. |
+| Camera2D | `camera:shake(intensity, seconds)` | Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on. |
 
 ## Engine signals
 
@@ -139,426 +261,553 @@ Connect a script function to them by name: `self:connect("Start", "clicked", "on
 | `text_changed` | TextInput | the text |
 | `text_submitted` | TextInput | the text (Enter) |
 | `value_changed` | ProgressBar | the value |
+| `option_picked` | OptionButton | the choice's index (from 0) and its name |
+
+## `editor` (editor scripts only)
+
+Only in an **editor script**, run by `ember-editor run <project> <script.luau>`, the editor's Console tab while no game plays, and the editor bridge's `run_luau`; never in a game. It edits scenes as the editor's own panels do: each call is one undo step, checked like an inspector edit. Nodes are named by their path from the root (`"."` is the root, `"Room/Shelves"` below it). `vec2`, `float`, `int`, `print` and Luau's `math`, `string`, `table` and `vector` work as in a game; `os`, `io`, `require` and the game's tables (`input`, `tree`…) do not.
+
+| Call | |
+|---|---|
+| `editor.open(scene)` | Opens a scene (`"scenes/level1.escene"`, from the project folder). Refused while the open one has unsaved changes. |
+| `editor.new(scene, class?)` | Writes a new scene whose root is a `class` (default `Node2D`) named after the file, and opens it. Refused if the file exists. |
+| `editor.save()` | Saves the open scene. Nothing is saved without it. |
+| `editor.scene() -> string?` | The open scene's path. |
+| `editor.scenes() -> { string }` | Every scene of the project, sorted. |
+| `editor.nodes(under?) -> { node }` | The nodes from `under` (default the root) down, in outline order: `{ path, name, class, script?, instance?, locked }`. |
+| `editor.add(class, fields?) -> path` | Adds a node. `fields` may hold `parent` (default `"."`), `name`, `script`, `groups`, then properties and script exports: `editor.add("Sprite", { parent = "Room", texture = "art/bone.png", position = vec2(40, 200) })`. |
+| `editor.instance(scene, fields?) -> path` | Places an instance of another scene, with the same `fields` as `add` (no `script`). |
+| `editor.set(node, key, value) / editor.set(node, { key = value, … })` | Sets properties or script exports. A number takes the kind the property holds. A file it names (a texture, a tile set, a shader, a scene…) must be in the project: an error names the nearest one; `""` clears it. |
+| `editor.get(node, key) -> value` | A property or a script export's value. |
+| `editor.remove(node)` | Removes a node and its children. |
+| `editor.rename(node, name) -> path` | Renames a node; returns its new path. |
+| `editor.move(node, parent, index?) -> path` | Moves a node under `parent`, at `index` (1 is first; default last); returns its new path. |
+| `editor.script(node, path?)` | Attaches a script (`"scripts/door.luau"`), or detaches it with no path. |
+| `editor.group(node, group, on?)` | Puts the node in a group, or takes it out with `on = false`. |
+| `editor.connect(from, signal, to, method)` | Connects a signal of `from` to a function of `to`, saved with the scene. |
+| `editor.undo() -> boolean` | Undoes the last change (one `editor` call is one change); false if there was none. |
+| `editor.redo() -> boolean` | Does again what `undo` undid; false if there was nothing. |
+
+## The console
+
+Run > Console in the editor (the bottom strip's Console tab), or the dev console of `ember-player` (the key left of 1, under Escape, or F1). **While playing**, a line runs in the game: its globals (`tree`, `input`, `perf`…), its nodes, and `root`, the scene's root node. **While editing**, it runs on the open scene with the `editor` table, each call one undo step (Cmd+Z undoes it). A line that is an expression shows its value (`tree.find("Player").position` → `vec2(40, 200)`); variables set by one line are kept for the next. Up and Down go through the lines typed before. In the editor, Tab completes a name (globals, helpers, kept variables, a table's or a node's fields), and a line that leaves a chunk open (`function`, `do`, a bracket) waits for the next one; Shift+Enter adds a line and Escape drops them. Same sandbox as a game's scripts: no `os`, `io` or files. These helpers are in the console only, never in a game's scripts:
+
+| Call | |
+|---|---|
+| `scene(path?)` | Playing: changes to the scene at `path` now. Editing: opens it (`scene()` names the open one). |
+| `spawn(what, at?) → node` | Adds a scene (`"enemies/bat.escene"`) or a node class (`"Sprite"`) under the scene's root, at the point `at` if given. Editing, it is one undo step and returns the new node's path. |
+| `pause()` | Playing: pauses the game (only `always` nodes run). |
+| `resume()` | Playing: lets the game run again. |
+| `speed(scale?) → number` | Playing: sets the time scale (`speed(0.25)` is slow motion, `speed(1)` normal) and returns it. |
+| `help()` | Prints these helpers. |
 
 ## Built-in node properties
 
-What `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.
+What `h.name` reads and writes on each built-in class, with its kind, its default and what it does. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.
 
 ### AnimatedSprite
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `frames` | string | `""` |
-| `clip` | string | `""` |
-| `frame` | integer | `0` |
-| `playing` | bool | `false` |
-| `speed_scale` | number | `1` |
-| `flip_h` | bool | `false` |
-| `flip_v` | bool | `false` |
-| `tint` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
-| `centered` | bool | `false` |
-| `offset` | vector | `vec2(0, 0)` |
-| `visible` | bool | `true` |
-| `z` | number | `0` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `frames` | string | `""` | The sprite frames file (.esprites) with its clips. |
+| `clip` | string | `""` | The clip it shows, by name. A new clip starts at its first frame. |
+| `frame` | integer | `0` | The frame of the clip it shows, from 0. |
+| `playing` | bool | `false` | On: the clip plays. In a scene, it starts as soon as it loads. |
+| `speed_scale` | number | `1` | How fast the clip plays: 1 is its own speed, 2 twice as fast. |
+| `flip_h` | bool | `false` | Mirrors the frame left to right. |
+| `flip_v` | bool | `false` | Mirrors the frame top to bottom. |
+| `tint` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the frame: white keeps its colours, and its alpha fades it. |
+| `centered` | bool | `false` | On: the frame is centred on the node, so it turns about its middle. Off: its top-left corner is there. |
+| `offset` | vector | `vec2(0, 0)` | Moves the frame from the node's place, in pixels. |
+| `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Paints the frame in this colour, for a hit. Its alpha is how much: 0 is none. |
+| `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Draws a one-pixel line of this colour around the frame. Clear: none. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters. The others keep the shader's defaults. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### Area2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `collision_layer` | integer | `1` |
-| `collision_mask` | integer | `1` |
-| `monitoring` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `collision_layer` | integer | `1` | The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. Others find it there. |
+| `collision_mask` | integer | `1` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
+| `monitoring` | bool | `true` | On: it reports bodies coming in and going out. Off: every body counts as gone. |
 
 ### AudioPlayer
 
-| Property | Kind | Default |
-|---|---|---|
-| `stream` | string | `""` |
-| `volume` | number | `1` |
-| `pitch` | number | `1` |
-| `autoplay` | bool | `false` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `stream` | string | `""` | The sound file it plays: WAV, Ogg or MP3, from the project. |
+| `volume` | number | `1` | How loud it plays: 0 is silent, 1 is the file's own level. |
+| `pitch` | number | `1` | How fast and high it plays: 1 is normal, 2 an octave up, 0.5 an octave down. |
+| `autoplay` | bool | `false` | Plays the sound once, as soon as it has loaded. |
 
 ### Button
 
-| Property | Kind | Default |
-|---|---|---|
-| `text` | string | `""` |
-| `size` | nil | `nil` |
-| `align` | string | `"center"` |
-| `style` | string | `"normal"` |
-| `disabled` | bool | `false` |
-| `selected` | bool | `false` |
-| `hint` | string | `""` |
-| `tint` | nil | `nil` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `text` | string | `""` | The words on the button. |
+| `size` | nil | `nil` | How tall the letters are, in pixels. Empty: the theme's size. |
+| `align` | string | `"center"` | Where the text sits on the button. |
+| `style` | string | `"normal"` | Its look: normal is filled and bordered; flat shows only when hovered (menus, lists); accent is the main action; tab is a tab in a strip. |
+| `disabled` | bool | `false` | On: the button is greyed out and cannot be clicked. |
+| `selected` | bool | `false` | On: it shows as the current one (a list row, a tab, a tool). |
+| `hint` | string | `""` | Dim text at the right edge: a shortcut, a detail. |
+| `tint` | nil | `nil` | The colour of an accent button. Empty: the theme's accent. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### Camera2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `current` | bool | `true` |
-| `zoom` | number | `1` |
-| `offset` | vector | `vec2(0, 0)` |
-| `follow` | string | `""` |
-| `smoothing` | number | `0` |
-| `limits` | bool | `false` |
-| `limit_min` | vector | `vec2(0, 0)` |
-| `limit_max` | vector | `vec2(1024, 1024)` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `current` | bool | `true` | On: this camera moves the view. Only one camera should be current. |
+| `zoom` | number | `1` | How much bigger the world looks: 1 is normal, 2 is twice as big. |
+| `offset` | vector | `vec2(0, 0)` | Moves the view from what it follows, in world pixels. |
+| `follow` | string | `""` | The node to keep in the middle, as a path from the camera (../Player). Empty: the camera's own place. |
+| `smoothing` | number | `0` | How fast the view glides to its target, per second. 0 snaps at once; around 5 is a soft follow. |
+| `limits` | bool | `false` | On: the view stays inside limit_min and limit_max. |
+| `limit_min` | vector | `vec2(0, 0)` | The top-left corner the view may show, in world pixels, when limits is on. |
+| `limit_max` | vector | `vec2(1024, 1024)` | The bottom-right corner the view may show, in world pixels, when limits is on. |
 
 ### CanvasLayer
 
-| Property | Kind | Default |
-|---|---|---|
-| `layer` | integer | `1` |
-| `offset` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `layer` | integer | `1` | Which layer its children draw on: higher layers draw on top. The world is layer 0, a HUD is usually 1, and below 0 is behind the world. |
+| `offset` | vector | `vec2(0, 0)` | Moves the whole layer, in screen pixels. |
+| `rotation` | number | `0` | Turns the whole layer, in radians. |
+| `scale` | vector | `vec2(1, 1)` | Grows or shrinks the whole layer: 1 is its own size. |
+| `visible` | bool | `true` | Off hides the layer and everything on it. |
 
 ### CollisionShape2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `shape` | string | `"Rect"` |
-| `size` | vector | `vec2(32, 32)` |
-| `radius` | number | `16` |
-| `disabled` | bool | `false` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `shape` | string | `"Rect"` | Rect uses size, Circle uses radius. It gives its parent area or body this shape. |
+| `size` | vector | `vec2(32, 32)` | The rectangle's width and height, in pixels, centred on the node. |
+| `radius` | number | `16` | The circle's radius, in pixels. |
+| `disabled` | bool | `false` | On: the shape takes no part in collisions or areas. |
+| `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
+
+### Darkness2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `color` | color | `{ r = 0.20000000298023224, g = 0.2199999988079071, b = 0.4000000059604645, a = 1 }` | What no light reaches turns this colour. White changes nothing, black hides it. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `50` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### HBox
 
-| Property | Kind | Default |
-|---|---|---|
-| `spacing` | number | `0` |
-| `padding` | string | `"0"` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `spacing` | number | `0` | The room between two children, in pixels. |
+| `padding` | string | `"0"` | Room kept inside its edges: one number for all sides, or left, top, right, bottom. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### Image
 
-| Property | Kind | Default |
-|---|---|---|
-| `texture` | string | `""` |
-| `mode` | string | `"aspect_fit"` |
-| `tint` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
-| `region_position` | vector | `vec2(0, 0)` |
-| `region_size` | vector | `vec2(0, 0)` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `texture` | string | `""` | The picture it shows: an image file from the project. |
+| `mode` | string | `"aspect_fit"` | How it fits its box: fill stretches it; aspect_fit fits it whole, keeping its shape; aspect_fill covers the box and crops what is over. |
+| `tint` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
+| `region_position` | vector | `vec2(0, 0)` | The top-left of the part of the picture to show, in pixels. |
+| `region_size` | vector | `vec2(0, 0)` | How much of the picture to show, in pixels. (0, 0) shows all of it. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### KinematicBody2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `collision_layer` | integer | `1` |
-| `collision_mask` | integer | `1` |
-| `velocity` | vector | `vec2(0, 0)` |
-| `up_direction` | vector | `vec2(0, -1)` |
-| `floor_max_angle` | number | `45` |
-| `max_slides` | integer | `4` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `collision_layer` | integer | `1` | The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. Others find it there. |
+| `collision_mask` | integer | `1` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
+| `velocity` | vector | `vec2(0, 0)` | How it moves, in pixels a second. Call move_and_slide each physics step to move by it. |
+| `up_direction` | vector | `vec2(0, -1)` | Which way is up, to tell floors from walls and ceilings. (0, -1) is up the screen. |
+| `floor_max_angle` | number | `45` | How steep a slope can be and still count as a floor, in degrees from up. |
+| `max_slides` | integer | `4` | How many surfaces it may slide along in one move. 4 is plenty. |
 
 ### Label
 
-| Property | Kind | Default |
-|---|---|---|
-| `text` | string | `""` |
-| `size` | nil | `nil` |
-| `color` | nil | `nil` |
-| `align` | string | `"left"` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `text` | string | `""` | The line of text it shows. |
+| `size` | nil | `nil` | How tall the letters are, in pixels. Empty: the theme's size. |
+| `color` | nil | `nil` | The text's colour. Empty: the theme's. |
+| `align` | string | `"left"` | Where the text sits in the label's box. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### Label2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `text` | string | `""` |
-| `font` | string | `""` |
-| `font_size` | number | `16` |
-| `align` | string | `"Left"` |
-| `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
-| `visible` | bool | `true` |
-| `z` | number | `0` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `text` | string | `""` | The line of text it draws. |
+| `font` | string | `""` | The font file it uses (.ttf or .otf, from the project). Empty: the default font. |
+| `font_size` | number | `16` | How tall the letters are, in pixels. |
+| `align` | string | `"Left"` | Where the text sits against the node's place: Left starts there, Center is centred on it, Right ends there. |
+| `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The colour of the text. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Light2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The colour of the light. |
+| `energy` | number | `1` | How bright it is. 1 shows things as painted at the centre; more makes the bright part wider. |
+| `radius` | number | `64` | How far it reaches, in pixels, fading to nothing at the edge. |
+| `spread` | number | `360` | How wide it shines, in degrees: 360 all around, less for a beam along the node's +x. Turn the beam with rotation. |
+| `softness` | number | `0.3` | How much of a beam's width fades at its sides, from 0 (a hard edge) to 1. |
+| `shadows` | bool | `false` | On, walls, shapes and occluders that cast a shadow stop this light. Off until asked for: each shadow costs a little. |
+| `shadow_blur` | number | `0` | Softens the shadows' edges: how big the lamp looks, in pixels. 0 gives sharp edges. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
 
 ### MusicPlayer
 
-| Property | Kind | Default |
-|---|---|---|
-| `stream` | string | `""` |
-| `volume` | number | `1` |
-| `fade_in` | number | `0` |
-| `fade_out` | number | `0` |
-| `autoplay` | bool | `false` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `stream` | string | `""` | The music file it loops: WAV, Ogg or MP3, from the project. |
+| `volume` | number | `1` | How loud it plays: 0 is silent, 1 is the file's own level. It can change while it plays. |
+| `fade_in` | number | `0` | Seconds it takes to fade in when it starts. 0 starts at full volume. |
+| `fade_out` | number | `0` | Seconds it takes to fade out when it stops. 0 cuts it at once. |
+| `autoplay` | bool | `false` | Starts the music as soon as it has loaded. |
+| `sync` | string | `""` | A name shared by the players of one piece. Players with the same name start together, so the layers stay in time. Empty: starts alone. |
 
 ### Node2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `visible` | bool | `true` |
-| `z` | number | `0` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
+
+### Occluder2D
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `points` | array | `Array([Vec2(-16.0,-16.0),Vec2(16.0,-16.0),Vec2(16.0,16.0),Vec2(-16.0,16.0)])` | The corners of the shape that stops light, in the node's own space. The outline must not cross itself. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+
+### OptionButton
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `options` | array | `{}` | The choices its list shows, in order. |
+| `selected` | integer | `-1` | The choice it shows, counted from 0. -1: none. Picking another emits option_picked. |
+| `size` | nil | `nil` | How tall the letters are, in pixels. Empty: the theme's size. |
+| `disabled` | bool | `false` | On: it is greyed out and does not open. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### Panel
 
-| Property | Kind | Default |
-|---|---|---|
-| `background` | nil | `nil` |
-| `border_width` | number | `1` |
-| `border_color` | nil | `nil` |
-| `padding` | string | `"0"` |
-| `transparent` | bool | `false` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `background` | nil | `nil` | The panel's colour. Empty: the theme's. |
+| `border_width` | number | `1` | The border's width in pixels. 0: no border. |
+| `border_color` | nil | `nil` | The border's colour. Empty: the theme's. |
+| `padding` | string | `"0"` | Room kept inside its edges: one number for all sides, or left, top, right, bottom. |
+| `transparent` | bool | `false` | On: it draws nothing, only holds and places its children. |
+| `clip` | bool | `false` | On: its own size only, and its children are cut at its edges (a row that slides open). |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### Particles2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `emitting` | bool | `true` |
-| `amount` | integer | `32` |
-| `rate` | number | `16` |
-| `one_shot` | bool | `false` |
-| `lifetime` | number | `1` |
-| `direction` | vector | `vec2(0, -1)` |
-| `spread` | number | `30` |
-| `speed_min` | number | `20` |
-| `speed_max` | number | `50` |
-| `gravity` | vector | `vec2(0, 0)` |
-| `drag` | number | `0` |
-| `size` | number | `2` |
-| `color_start` | color | `{ r = 1, g = 0.800000011920929, b = 0.30000001192092896, a = 1 }` |
-| `color_end` | color | `{ r = 1, g = 0.30000001192092896, b = 0.10000000149011612, a = 0 }` |
-| `seed` | integer | `1` |
-| `local_coords` | bool | `false` |
-| `visible` | bool | `true` |
-| `z` | number | `0` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `emitting` | bool | `true` | On: it sends out particles. Off: no new ones; those alive finish. |
+| `amount` | integer | `32` | The most particles alive at once. A one-shot burst sends this many. |
+| `rate` | number | `16` | How many particles it sends out a second. |
+| `one_shot` | bool | `false` | On: it sends one burst of amount particles, then stops and emits finished. |
+| `lifetime` | number | `1` | How many seconds each particle lives. |
+| `direction` | vector | `vec2(0, -1)` | The way particles leave, turned with the node. (0, -1) is up. |
+| `spread` | number | `30` | How far particles may stray from direction, in degrees either side. |
+| `speed_min` | number | `20` | The slowest a particle leaves, in pixels a second. |
+| `speed_max` | number | `50` | The fastest a particle leaves, in pixels a second. |
+| `gravity` | vector | `vec2(0, 0)` | Pulls every particle, in pixels a second per second. (0, 98) falls down. |
+| `drag` | number | `0` | Slows particles down: the share of speed lost each second. 0 keeps their speed. |
+| `size` | number | `2` | Each particle's radius, in pixels. |
+| `color_start` | color | `{ r = 1, g = 0.800000011920929, b = 0.30000001192092896, a = 1 }` | A particle's colour when it is born. |
+| `color_end` | color | `{ r = 1, g = 0.30000001192092896, b = 0.10000000149011612, a = 0 }` | A particle's colour when it dies. It fades there over its lifetime. |
+| `seed` | integer | `1` | Picks the random pattern. The same seed gives the same particles each time. |
+| `local_coords` | bool | `false` | On: particles move with the node. Off: they stay in the world, so a moving emitter leaves a trail. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### Path2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `points` | array | `{}` |
-| `closed` | bool | `false` |
-| `draw_in_game` | bool | `false` |
-| `color` | color | `{ r = 0.4000000059604645, g = 0.800000011920929, b = 1, a = 1 }` |
-| `width` | number | `2` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `points` | array | `{}` | The path's points in order, in the node's own space. Followers ride from the first to the last. |
+| `closed` | bool | `false` | On: the path goes from the last point back to the first. |
+| `draw_in_game` | bool | `false` | On: the line shows in the game too, for testing. The editor always shows it. |
+| `color` | color | `{ r = 0.4000000059604645, g = 0.800000011920929, b = 1, a = 1 }` | The line's colour, when draw_in_game is on. |
+| `width` | number | `2` | The line's width in pixels, when draw_in_game is on. |
 
 ### PathFollow2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `progress` | number | `0` |
-| `speed` | number | `0` |
-| `rotates` | bool | `true` |
-| `looping` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `progress` | number | `0` | How far along its path it is, in pixels from the first point. |
+| `speed` | number | `0` | How fast it moves along the path, in pixels a second. Negative runs back. |
+| `rotates` | bool | `true` | On: it turns to face the way it moves. |
+| `looping` | bool | `true` | On: it starts over at the other end. Off: it stops at an end and emits path_ended. |
 
 ### ProgressBar
 
-| Property | Kind | Default |
-|---|---|---|
-| `value` | number | `0` |
-| `min` | number | `0` |
-| `max` | number | `100` |
-| `fill` | nil | `nil` |
-| `background` | nil | `nil` |
-| `direction` | string | `"left_to_right"` |
-| `show_percent` | bool | `false` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(200, 16)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `value` | number | `0` | How full the bar is, between min and max. |
+| `min` | number | `0` | The value of an empty bar. |
+| `max` | number | `100` | The value of a full bar. |
+| `fill` | nil | `nil` | The colour of the full part. Empty: the theme's accent. |
+| `background` | nil | `nil` | The colour of the empty part. Empty: the theme's. |
+| `direction` | string | `"left_to_right"` | Which way the bar fills. |
+| `show_percent` | bool | `false` | On: the percentage is written on the bar. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(200, 16)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
+
+### ScreenEffect
+
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `material` | string | `"crt"` | The shader everything drawn before it goes through: a built-in (crt, water, dissolve, flash, outline) or a project .eshader file. Empty: does nothing. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `100` | What it covers: everything drawn below this z (and on lower layers) goes through the shader. What is drawn above it does not. |
 
 ### ScrollContainer
 
-| Property | Kind | Default |
-|---|---|---|
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### Shape2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `shape` | string | `"Rect"` |
-| `size` | vector | `vec2(32, 32)` |
-| `radius` | number | `16` |
-| `sides` | integer | `6` |
-| `filled` | bool | `true` |
-| `thickness` | number | `2` |
-| `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
-| `visible` | bool | `true` |
-| `z` | number | `0` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `shape` | string | `"Rect"` | What it draws: Rect uses size, Circle uses radius, Polygon uses sides and radius. |
+| `size` | vector | `vec2(32, 32)` | The rectangle's width and height, in pixels, centred on the node. |
+| `radius` | number | `16` | The circle's or polygon's radius, in pixels. |
+| `sides` | integer | `6` | How many corners the polygon has (3 is a triangle). One points up. |
+| `filled` | bool | `true` | On: the shape is filled. Off: only its outline, thickness wide. |
+| `thickness` | number | `2` | The outline's width in pixels, when filled is off. |
+| `color` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | The shape's colour. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
+| `casts_shadow` | bool | `false` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### Sprite
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `texture` | string | `""` |
-| `centered` | bool | `true` |
-| `offset` | vector | `vec2(0, 0)` |
-| `region_position` | vector | `vec2(0, 0)` |
-| `region_size` | vector | `vec2(0, 0)` |
-| `flip_h` | bool | `false` |
-| `flip_v` | bool | `false` |
-| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
-| `filter` | string | `"Linear"` |
-| `visible` | bool | `true` |
-| `z` | number | `0` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `texture` | string | `""` | The picture it draws: an image file from the project. |
+| `centered` | bool | `true` | On: the picture is centred on the node. Off: its top-left corner is there. |
+| `offset` | vector | `vec2(0, 0)` | Moves the picture from the node's place, in pixels. |
+| `region_position` | vector | `vec2(0, 0)` | The top-left of the part of the picture to draw, in texture pixels. |
+| `region_size` | vector | `vec2(0, 0)` | How much of the picture to draw, in texture pixels. (0, 0) draws all of it. |
+| `flip_h` | bool | `false` | Mirrors the picture left to right. |
+| `flip_v` | bool | `false` | Mirrors the picture top to bottom. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints the picture: white keeps its colours, and its alpha fades it. |
+| `filter` | string | `"Linear"` | Nearest keeps pixel art sharp when it grows. Linear smooths it. |
+| `flash` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Paints the picture in this colour, for a hit. Its alpha is how much: 0 is none. |
+| `outline` | color | `{ r = 1, g = 1, b = 1, a = 0 }` | Draws a one-pixel line of this colour around the picture. Clear: none. |
+| `blend` | string | `"Alpha"` | How it mixes with what is under it: Alpha lays it over, Add makes it glow, Multiply darkens. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. It sees the texture. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters, by name. The others keep the shader's defaults. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### StaticBody2D
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `collision_layer` | integer | `1` |
-| `collision_mask` | integer | `0` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the node is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `visible` | bool | `true` | Off: hidden with everything under it, in the game and the editor. It still runs, moves and collides. |
+| `collision_layer` | integer | `1` | The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. Others find it there. |
+| `collision_mask` | integer | `0` | The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, and they add up. It meets what is there. |
 
 ### Stretch
 
-| Property | Kind | Default |
-|---|---|---|
-| `mode` | string | `"fill"` |
-| `padding` | string | `"0"` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `mode` | string | `"fill"` | How children fit: fill gives each one the whole box; fit keeps each child's own size, centred. |
+| `padding` | string | `"0"` | Room kept inside its edges: one number for all sides, or left, top, right, bottom. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### TextEdit
 
-| Property | Kind | Default |
-|---|---|---|
-| `text` | string | `""` |
-| `size` | nil | `nil` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `text` | string | `""` | The text in the box, lines and all. |
+| `size` | nil | `nil` | How tall the letters are, in pixels. Empty: the theme's size. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### TextInput
 
-| Property | Kind | Default |
-|---|---|---|
-| `text` | string | `""` |
-| `placeholder` | string | `""` |
-| `max_len` | integer | `0` |
-| `size` | nil | `nil` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `text` | string | `""` | The text in the field. |
+| `placeholder` | string | `""` | Shown dimmed while the field is empty. |
+| `max_len` | integer | `0` | The most characters it takes. Empty: no limit. |
+| `size` | nil | `nil` | How tall the letters are, in pixels. Empty: the theme's size. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |
 
 ### TileMap
 
-| Property | Kind | Default |
-|---|---|---|
-| `position` | vector | `vec2(0, 0)` |
-| `rotation` | number | `0` |
-| `scale` | vector | `vec2(1, 1)` |
-| `cell_size` | vector | `vec2(32, 32)` |
-| `tile_set` | string | `""` |
-| `rows` | array | `{}` |
-| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` |
-| `collision_layer` | integer | `0` |
-| `visible` | bool | `true` |
-| `z` | number | `0` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `position` | vector | `vec2(0, 0)` | Where the map's top-left cell is, in pixels from its parent's origin. |
+| `rotation` | number | `0` | How far the node is turned, in radians. Positive turns clockwise. |
+| `scale` | vector | `vec2(1, 1)` | How big the node is drawn on each axis: 1 is its own size, -1 flips it. |
+| `cell_size` | vector | `vec2(32, 32)` | The width and height of one cell, in pixels. |
+| `tile_set` | string | `""` | The tile set file (.etileset): its symbols and the picture they come from. |
+| `rows` | array | `{}` | The map, one text per row: each symbol is a tile of the set, a space is empty. |
+| `modulate` | color | `{ r = 1, g = 1, b = 1, a = 1 }` | Tints every tile: white keeps their colours, and its alpha fades them. |
+| `collision_layer` | integer | `0` | The layers its solid tiles are on, as bits (1, 2, 4…). 0: bodies pass through. |
+| `casts_shadow` | bool | `true` | On: it stops the light of a Light2D whose shadows are on, and leaves a shadow behind it. |
+| `material` | string | `""` | The shader it is drawn through: a built-in (outline, flash, dissolve, water, crt) or a project .eshader file. Empty: none. |
+| `material_params` | table | `{}` | The values the scene gives the shader's parameters. The others keep the shader's defaults. |
+| `visible` | bool | `true` | Off hides the node and its children. They still run. |
+| `z` | number | `0` | Draw order: higher draws on top. It adds to the parent's z; nodes with the same z draw in tree order. |
 
 ### Timer
 
-| Property | Kind | Default |
-|---|---|---|
-| `wait_time` | number | `1` |
-| `one_shot` | bool | `false` |
-| `autostart` | bool | `false` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `wait_time` | number | `1` | Seconds it counts down before it emits timeout. |
+| `one_shot` | bool | `false` | On: it stops after one timeout. Off: it starts over each time. |
+| `autostart` | bool | `false` | Starts counting as soon as the node enters the tree. Off: a script calls start. |
 
 ### Tween
 
-| Property | Kind | Default |
-|---|---|---|
-| `target` | string | `".."` |
-| `property` | string | `"position"` |
-| `from` | nil | `nil` |
-| `to` | nil | `nil` |
-| `duration` | number | `1` |
-| `delay` | number | `0` |
-| `ease` | string | `"Linear"` |
-| `repeat` | string | `"Once"` |
-| `autostart` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `target` | string | `".."` | The node it moves, as a path from the tween (.. is its parent). |
+| `property` | string | `"position"` | The property it moves: a number, a Vec2 or a colour. material_params/<name> moves a shader parameter. |
+| `from` | nil | `nil` | The value it starts from. Empty (Nil): the property's value when it starts. |
+| `to` | nil | `nil` | The value it ends at. The same kind as from. |
+| `duration` | number | `1` | Seconds from start to end, after the delay. |
+| `delay` | number | `0` | Seconds it waits before it moves. |
+| `ease` | string | `"Linear"` | How the speed changes on the way. Linear is steady; Out ends softly; In starts slowly. |
+| `repeat` | string | `"Once"` | Once stops at to. Yoyo goes there and back once. Loop starts over forever. PingPong goes back and forth forever. |
+| `autostart` | bool | `true` | Plays as soon as the node enters the tree. Off: a script calls play. |
 
 ### UiRoot
 
-| Property | Kind | Default |
-|---|---|---|
-| `theme` | string | `"dark"` |
-| `keyboard` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `theme` | string | `"dark"` | The look of every control under it: dark or light. |
+| `keyboard` | bool | `true` | On: keys move focus and press buttons. Off: only the pointer works, so a game's keys reach the game. |
 
 ### VBox
 
-| Property | Kind | Default |
-|---|---|---|
-| `spacing` | number | `0` |
-| `padding` | string | `"0"` |
-| `anchors` | string | `"top_left"` |
-| `offset` | vector | `vec2(0, 0)` |
-| `min_size` | vector | `vec2(0, 0)` |
-| `expand` | bool | `false` |
-| `visible` | bool | `true` |
+| Property | Kind | Default | What it does |
+|---|---|---|---|
+| `spacing` | number | `0` | The room between two children, in pixels. |
+| `padding` | string | `"0"` | Room kept inside its edges: one number for all sides, or left, top, right, bottom. |
+| `anchors` | string | `"top_left"` | Where it sits in its parent: a preset (top_left, center, full_rect…) or four fractions left, top, right, bottom. Ignored inside a box. |
+| `offset` | vector | `vec2(0, 0)` | Moves it from where its anchors put it, in pixels. |
+| `min_size` | vector | `vec2(0, 0)` | The smallest width and height it may take, in pixels. |
+| `expand` | bool | `false` | In a VBox or HBox: it takes a share of the room left over. |
+| `visible` | bool | `true` | Off hides it and its children; they take no input. |

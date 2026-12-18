@@ -1,10 +1,12 @@
 //! `Tween`: animates one property of one node (ADR-069, N3), on the
 //! curves of [`crate::tween`] (ADR-057).
 
+use crate::material::{PARAM_PATH, material_param, param_of_path};
 use crate::tween::{Ease, Repeat, Tween as Curve};
 use crate::{Node, NodeContext, NodeId};
 use ember_core::{Color, Variant, VariantValue};
 use ember_macros::Node;
+use ember_servers::shader::ParamKind;
 use glam::Vec2;
 
 /// Emitted by a [`Tween`] node when a `Once` or `Yoyo` run ends; `node`
@@ -54,6 +56,13 @@ impl Running {
 /// when the tween starts. Floats (an `Int` counts), `Vec2`s and colours
 /// tween; `from` and `to` must be the same kind.
 ///
+/// `property` may also name one parameter of the target's material
+/// (ADR-097): `material_params/progress` moves the `progress` of a
+/// `dissolve`. A `Nil` `from` then starts from the value the scene set,
+/// else the shader's default. The shader must have the parameter, as a
+/// float, a `vec2` or a colour (`vec3`, `vec4`). Reloading the shader
+/// while the tween runs does not stop it.
+///
 /// `autostart` plays it after `ready`; else call [`play`](Self::play).
 /// A missing target or property, or values that cannot tween, stop it
 /// with one warning. Chains are several tweens linked by
@@ -62,24 +71,37 @@ impl Running {
 #[class_name = "Tween"]
 pub struct Tween {
     name: String,
+    /// The node it moves, as a path from the tween (.. is its parent).
     #[export]
     pub target: String,
+    /// The property it moves: a number, a Vec2 or a colour.
+    /// material_params/<name> moves a shader parameter.
     #[export]
     pub property: String,
+    /// The value it starts from. Empty (Nil): the property's value when it
+    /// starts.
     #[export]
     pub from: Variant,
+    /// The value it ends at. The same kind as from.
     #[export]
     pub to: Variant,
+    /// Seconds from start to end, after the delay.
     #[export]
     pub duration: f32,
+    /// Seconds it waits before it moves.
     #[export]
     pub delay: f32,
+    /// How the speed changes on the way. Linear is steady; Out ends softly; In
+    /// starts slowly.
     #[export(
         enum = "Linear,QuadIn,QuadOut,QuadInOut,CubicIn,CubicOut,CubicInOut,SineIn,SineOut,SineInOut,Smoothstep,BackOut,ElasticOut,BounceOut"
     )]
     pub ease: Ease,
+    /// Once stops at to. Yoyo goes there and back once. Loop starts over
+    /// forever. PingPong goes back and forth forever.
     #[export(enum = "Once,Yoyo,Loop,PingPong")]
     pub repeat: Repeat,
+    /// Plays as soon as the node enters the tree. Off: a script calls play.
     #[export]
     pub autostart: bool,
     /// `play` was called: the curve is built on the next `process`, where
@@ -178,33 +200,112 @@ impl Tween {
 
     fn warn(&mut self, why: &str) {
         if !std::mem::replace(&mut self.warned, true) {
-            eprintln!("⚠️  Tween {}: {why}; stopped", self.name);
+            ember_core::log_warn!("⚠️  Tween {}: {why}; stopped", self.name);
         }
         self.stop();
     }
 
+    /// Builder: tween the parameter `name` of the target's material
+    /// (`property` becomes `material_params/name`).
+    pub fn material_param(mut self, name: &str) -> Self {
+        self.property = format!("{PARAM_PATH}{name}");
+        self
+    }
+
     /// Build the curve, reading the target's value for a `Nil` `from`.
-    fn start(&mut self, target: NodeId, ctx: &mut NodeContext) -> Option<Running> {
+    /// `Err` says why it cannot.
+    fn start(&mut self, target: NodeId, ctx: &mut NodeContext) -> Result<Running, String> {
+        let cannot = || {
+            format!(
+                "cannot tween {:?} from {:?} to {:?}",
+                self.property, self.from, self.to
+            )
+        };
+        let node = ctx
+            .tree()
+            .get(target)
+            .ok_or_else(|| format!("no node at {:?}", self.target))?;
         let from = match &self.from {
-            Variant::Nil => ctx.tree().get(target)?.get_property(&self.property)?,
+            Variant::Nil => read(node, &self.property)?,
             v => v.clone(),
         };
+        if let Some(name) = param_of_path(&self.property) {
+            // A material that has the parameter (when its shader is known).
+            material_param(node, name)?;
+            check_param(node, name, &from)?;
+            check_param(node, name, &self.to)?;
+        }
         let curve = |r: Running| match r {
             Running::Float(c) => Running::Float(self.shape(c)),
             Running::Vec2(c) => Running::Vec2(self.shape(c)),
             Running::Color(c) => Running::Color(self.shape(c)),
         };
-        let pair = match (kind(&from)?, kind(&self.to)?) {
-            (Value::Float(a), Value::Float(b)) => Running::Float(Curve::new(a, b, self.duration)),
-            (Value::Vec2(a), Value::Vec2(b)) => Running::Vec2(Curve::new(a, b, self.duration)),
-            (Value::Color(a), Value::Color(b)) => Running::Color(Curve::new(a, b, self.duration)),
-            _ => return None,
+        let pair = match (kind(&from), kind(&self.to)) {
+            (Some(Value::Float(a)), Some(Value::Float(b))) => {
+                Running::Float(Curve::new(a, b, self.duration))
+            }
+            (Some(Value::Vec2(a)), Some(Value::Vec2(b))) => {
+                Running::Vec2(Curve::new(a, b, self.duration))
+            }
+            (Some(Value::Color(a)), Some(Value::Color(b))) => {
+                Running::Color(Curve::new(a, b, self.duration))
+            }
+            _ => return Err(cannot()),
         };
-        Some(curve(pair))
+        Ok(curve(pair))
     }
 
     fn shape<T: crate::tween::Lerp>(&self, c: Curve<T>) -> Curve<T> {
         c.ease(self.ease).delay(self.delay).repeat(self.repeat)
+    }
+}
+
+/// The value of `property` (or of a material parameter, by its path)
+/// on `node`.
+fn read(node: &dyn Node, property: &str) -> Result<Variant, String> {
+    match param_of_path(property) {
+        Some(name) => match material_param(node, name)? {
+            Variant::Nil => Err(format!(
+                "{property:?}: the shader is not loaded, so there is no value to start from; \
+                 give `from`"
+            )),
+            v => Ok(v),
+        },
+        None => node
+            .get_property(property)
+            .ok_or_else(|| format!("`{}` has no property {property:?}", node.name())),
+    }
+}
+
+/// Write `value` to `property` (or to a material parameter, unchecked:
+/// it was checked at the start, and a shader reloaded since keeps it).
+fn write(node: &mut dyn Node, property: &str, value: &Variant) -> bool {
+    match param_of_path(property) {
+        Some(name) => match node.material_params_mut() {
+            Some(params) => {
+                params.set(name, value.clone());
+                true
+            }
+            None => false,
+        },
+        None => node.set_property(property, value),
+    }
+}
+
+/// `value` suits the parameter `name` of `node`'s shader, when it is
+/// known, and that parameter can tween (a float, a `vec2`, a colour).
+fn check_param(node: &dyn Node, name: &str, value: &Variant) -> Result<(), String> {
+    let Some(code) = node.material().and_then(|m| m.code()) else {
+        return Ok(());
+    };
+    code.check(name, value)?;
+    match code.param(name).map(|p| p.kind) {
+        Some(ParamKind::Int | ParamKind::Bool) => Err(format!(
+            "{}'s `{name}` is {}, which does not tween",
+            code.label,
+            code.param(name).map_or("", |p| p.kind.glsl())
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -240,14 +341,10 @@ impl Node for Tween {
             return self.warn(&why);
         };
         if std::mem::take(&mut self.starting) {
-            let Some(run) = self.start(target, ctx) else {
-                let why = format!(
-                    "cannot tween {:?} from {:?} to {:?}",
-                    self.property, self.from, self.to
-                );
-                return self.warn(&why);
-            };
-            self.running = Some(run);
+            match self.start(target, ctx) {
+                Ok(run) => self.running = Some(run),
+                Err(why) => return self.warn(&why),
+            }
         }
         let Some(run) = self.running.as_mut() else {
             return;
@@ -260,7 +357,7 @@ impl Node for Tween {
         let written = ctx
             .tree()
             .get_mut(target)
-            .is_some_and(|n| n.set_property(&self.property, &value));
+            .is_some_and(|n| write(n, &self.property, &value));
         if !written {
             let why = format!("{:?} would not take {value:?}", self.property);
             return self.warn(&why);

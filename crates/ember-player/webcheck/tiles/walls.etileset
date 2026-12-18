@@ -1,0 +1,4 @@
+(
+    tile_size: (10.0, 10.0),
+    tiles: [(symbol: '#', name: "wall", color: (0.55, 0.5, 0.6, 1.0))],
+)

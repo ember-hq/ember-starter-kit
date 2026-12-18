@@ -55,6 +55,11 @@ local function set_open(self, open: boolean)
   sound.play(if open then "sfx/ui_open.ogg" else "sfx/ui_close.ogg", 0.4)
 end
 
+-- Opened from a script (the anvil's secret, `secret.luau`).
+function open(self)
+  set_open(self, true)
+end
+
 local function move(self, dr: number, dp: number)
   self.armed = nil
   local c = dev.cursor
@@ -85,7 +90,7 @@ local function draw(self)
     end
   end
   local y = ROW_Y + (dev.cursor.row - scroll - 1) * ROW_H
-  self.cursor_bar.position = vec2(160, y + 2)
+  self.cursor_bar.position = vec2(160, y + 3)
 end
 
 local function info(self, dt)

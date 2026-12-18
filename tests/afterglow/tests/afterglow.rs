@@ -1297,6 +1297,54 @@ fn the_dev_panel_opens_on_f1_and_freezes_the_spark() {
     no_errors(&mut game);
 }
 
+/// Puts the spark at a prop in the hearth and presses Use `times`.
+fn strike(game: &mut Game, x: f32, times: usize) {
+    place(game, x, 149.0);
+    idle(game, 5);
+    for _ in 0..times {
+        frame(game, &[], &["use"]);
+        idle(game, 10);
+    }
+}
+
+#[test]
+fn the_anvil_struck_seven_times_opens_the_dev_panel() {
+    let mut game = start_dev();
+    strike(&mut game, 198.0, 6);
+    idle(&mut game, 60);
+    assert!(!dev_open(&game), "six blows are not enough");
+    // Too slow: the count starts again.
+    idle(&mut game, 180);
+    strike(&mut game, 198.0, 1);
+    idle(&mut game, 60);
+    assert!(!dev_open(&game), "the count was forgotten");
+    strike(&mut game, 198.0, 6);
+    idle(&mut game, 60);
+    assert!(dev_open(&game), "the seventh opens it");
+    assert_eq!(
+        text(&game, "Hud/Dev/Panel/Row1"),
+        "unlock every move",
+        "on its first page"
+    );
+    assert!(has(&game, "Doors"), "still in the hearth");
+    no_errors(&mut game);
+}
+
+#[test]
+fn the_bellows_pumped_seven_times_open_the_bench() {
+    let mut game = start();
+    strike(&mut game, 74.0, 7);
+    idle(&mut game, 60);
+    assert!(has(&game, "Overlay/Stats"), "the Bench");
+    assert_eq!(text(&game, "Overlay/Title"), "BENCH");
+    // Back in the hearth, a line names the key.
+    frame(&mut game, &[], &["back"]);
+    idle(&mut game, 5);
+    assert!(has(&game, "Doors"));
+    assert!(text(&game, "Hud/Hint").contains("B opens the bench"));
+    no_errors(&mut game);
+}
+
 #[test]
 fn dev_commands_unlock_every_door_and_upgrade() {
     let mut game = start_dev();
@@ -2048,6 +2096,32 @@ fn a_broken_or_newer_save_starts_a_new_game() {
     no_errors(&mut game);
     assert_eq!(embers(&game), 987);
     assert_eq!(text(&game, "Doors/Door1/Card/Info"), "no route yet");
+}
+
+/// "relit in 0:23" read as 23 seconds: the ending names its units.
+#[test]
+fn the_ending_tells_the_time_in_minutes_and_hours() {
+    for (seconds, line) in [
+        (20, "relit in 1 min"),
+        (1424, "relit in 23 min"),
+        (3900, "relit in 1 h 05 min"),
+    ] {
+        let saves = saves_dir();
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(
+            saves.join("save.ron"),
+            format!("Map({{\"version\": Int(1), \"play_time\": Float({seconds}.0)}})"),
+        )
+        .unwrap();
+        let mut game = title_in(&saves);
+        idle(&mut game, 3);
+        goto(&mut game, "scenes/ending.escene");
+        idle(&mut game, 60 * 4);
+        frame(&mut game, &[], &["back"]);
+        idle(&mut game, 3);
+        no_errors(&mut game);
+        assert_eq!(text(&game, "Text/Time"), line);
+    }
 }
 
 /// The released game ships its tools: the dev panel (every cheat off)

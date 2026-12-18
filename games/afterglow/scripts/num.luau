@@ -23,4 +23,13 @@ function num.time(t: number): string
   return string.format("%.2f", t)
 end
 
+-- A long time in words: "23 min", "1 h 05 min".
+function num.duration(t: number): string
+  local minutes = math.max(1, math.floor(t / 60))
+  if minutes < 60 then
+    return minutes .. " min"
+  end
+  return string.format("%d h %02d min", minutes // 60, minutes % 60)
+end
+
 return num

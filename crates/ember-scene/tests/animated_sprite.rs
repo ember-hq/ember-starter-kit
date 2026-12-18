@@ -481,7 +481,7 @@ fn bad_property_values_are_ignored_not_fatal() {
     assert_eq!(s.frame(), 0);
     assert!(s.set_property("z", &Variant::Int(4)));
     assert_eq!(s.z(), 4.0);
-    assert_eq!(s.property_list().len(), 15);
+    assert_eq!(s.property_list().len(), 20);
     for key in s.property_list() {
         assert!(s.get_property(key).is_some(), "{key}");
     }

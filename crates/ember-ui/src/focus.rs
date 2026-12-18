@@ -8,6 +8,9 @@ use ember_scene::{NodeId, NodeTree};
 #[derive(Debug, Clone, Default)]
 pub struct FocusManager {
     focused: Option<NodeId>,
+    /// The last thing the user did was on the keyboard (or a gamepad),
+    /// not the pointer: focus rings show ([`crate::ControlBase::focus_visible`]).
+    keyboard: bool,
 }
 
 impl FocusManager {
@@ -17,6 +20,16 @@ impl FocusManager {
 
     pub fn focused(&self) -> Option<NodeId> {
         self.focused
+    }
+
+    /// The last input was a key or a gamepad button (`true`), or the
+    /// pointer (`false`, the start).
+    pub fn keyboard(&self) -> bool {
+        self.keyboard
+    }
+
+    pub fn set_keyboard(&mut self, keyboard: bool) {
+        self.keyboard = keyboard;
     }
 
     /// The control after (or before) the focused one in `focusables`,
@@ -54,6 +67,7 @@ impl FocusManager {
             && let Some(c) = tree.get_mut(old).and_then(|n| registry.cast_mut(n))
         {
             c.base_mut().focused = false;
+            c.base_mut().focus_visible = false;
             c.on_blur();
         }
         self.focused = target;

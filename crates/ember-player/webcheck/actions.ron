@@ -1,0 +1,10 @@
+// Arrows move the box; Space asks for the clipboard and fullscreen;
+// Escape asks to leave fullscreen.
+(
+    actions: [
+        (name: "left", keys: [Left]),
+        (name: "right", keys: [Right]),
+        (name: "act", keys: [Space]),
+        (name: "back", keys: [Backspace]),
+    ],
+)

@@ -48,6 +48,10 @@ const COVERED: &[(&str, &str)] = &[
         "crates/ember-editor/tests/lossless.rs",
     ),
     (
+        "crates/ember-player/webcheck/scenes/main.escene",
+        "crates/ember-editor/tests/lossless.rs",
+    ),
+    (
         "crates/ember-editor/tests/fixtures/scripts/scripted.escene",
         "crates/ember-editor/tests/lossless.rs",
     ),
@@ -103,6 +107,30 @@ fn the_player_demo_saves_unchanged() {
     doc.save().unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The web check's game (`make web-check`): its v0.4 nodes (a light
+/// with shadows, materials, a `ScreenEffect`) open and save byte for byte.
+#[test]
+fn the_web_check_game_saves_unchanged() {
+    let game = repo().join("crates/ember-player/webcheck");
+    let dir = std::env::temp_dir().join(format!("ember-webcheck-{}", std::process::id()));
+    for rel in [
+        "scenes/main.escene",
+        "tiles/walls.etileset",
+        "shaders/tint.eshader",
+        "art/flame.png",
+    ] {
+        std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        std::fs::copy(game.join(rel), dir.join(rel)).unwrap();
+    }
+    let path = dir.join("scenes/main.escene");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = Document::open(&path, ember_scene::builtin_classes()).unwrap();
+    doc.save().unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved, text);
 }
 
 /// A scripted node (ADR-068) keeps its `script:` and its exported

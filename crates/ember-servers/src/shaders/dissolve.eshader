@@ -1,0 +1,38 @@
+// Dissolve (built in): eaten away by noise, with a glowing edge.
+uniform float progress = 0.5; // [0, 1] How much has gone: 0 whole, 1 gone. Tween it to dissolve
+uniform vec4 edge_color = vec4(1.0, 0.55, 0.1, 1.0); // The colour of the burning edge
+uniform float edge_width = 0.08; // [0, 1] How wide the burning edge is. 0: no edge
+uniform float grain = 6.0; // How many holes across the picture. More makes them smaller
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec4 fragment() {
+    vec4 c = pick(UV);
+    // One value per pixel, so pixel art dissolves pixel by pixel.
+    vec2 p = (floor(LOCAL * SIZE) + 0.5) / max(SIZE, vec2(1.0)) * grain;
+    float n = 0.65 * noise(p) + 0.35 * noise(p * 2.7 + 7.1);
+    float w = max(edge_width, 0.0);
+    float t = clamp(progress, 0.0, 1.0) * (1.0 + w);
+    if (n < t - w) {
+        return vec4(c.rgb, 0.0);
+    }
+    if (n < t) {
+        return vec4(edge_color.rgb, c.a * edge_color.a);
+    }
+    return c;
+}

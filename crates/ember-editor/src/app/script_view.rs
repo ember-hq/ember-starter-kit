@@ -8,7 +8,7 @@
 //! themselves are held by `EditorApp` (`scripts`); this panel shows
 //! them and turns clicks into `CommandRequested`.
 
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_label,
     set_visible,
@@ -65,30 +65,30 @@ impl ScriptPanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
-                .with_padding(Margins::new(6.0, 4.0, 6.0, 6.0)),
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
+                .with_padding(Margins::new(space::SM, space::XS, space::SM, space::SM)),
         );
         let column = add(
             tree,
             panel,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(space::ROW_GAP)
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let bar = add(tree, column, HBox::new().with_spacing(4.0));
-        let tab_row = add(tree, bar, HBox::new().with_spacing(2.0).expanding());
+        let bar = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
+        let tab_row = add(tree, bar, HBox::new().with_spacing(space::XXS).expanding());
         let find = add(
             tree,
             bar,
             TextInput::new()
                 .with_placeholder("Find")
-                .with_min_size(Vec2::new(120.0, ROW_H + 2.0)),
+                .with_min_size(Vec2::new(120.0, CONTROL_H)),
         );
         let small = |text: &str| {
             Button::new(text)
                 .flat()
-                .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
+                .with_min_size(Vec2::new(0.0, CONTROL_H))
         };
         let find_next = add(tree, bar, small("Next"));
         let save = add(tree, bar, small("Save").with_hint(style::command_key("S")));
@@ -106,7 +106,7 @@ impl ScriptPanel {
             column,
             Label::new("")
                 .with_size(theme.font_size_small + 1.0)
-                .with_color(style::ERROR)
+                .with_color(style::palette().error)
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
         set_visible(tree, panel, false);
@@ -158,13 +158,13 @@ impl ScriptPanel {
                 Button::new(tab_text(path, *dirty))
                     .with_style(ButtonStyle::Tab)
                     .with_selected(i == tabs.current)
-                    .with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(0.0, CONTROL_H)),
             );
             let close = ctx.spawn_child(
                 entry,
                 Button::new("×")
                     .flat()
-                    .with_min_size(Vec2::new(22.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(space::XL, CONTROL_H)),
             );
             self.entries.push(entry);
             self.tabs.push((tab, close));

@@ -80,6 +80,10 @@ function process(self, dt)
       else "no afterglow runs it yet"
   end
   self.keys.text = if open and self.inside then "[up] enter" else ""
+  -- A shut door has no third line: its two sit in the middle of the card.
+  local top = if open then -13 else -8
+  self.info.position = vec2(0, top)
+  self.pay.position = vec2(0, top + 10)
   self.card.visible = not game.ui_open and not game.cheats.hide_hud
     and math.abs(self.spark.position.x - self.position.x) < NEAR
 

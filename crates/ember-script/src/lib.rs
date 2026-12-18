@@ -25,11 +25,23 @@ mod wasi_alloc;
 
 mod api;
 pub mod bridge;
+mod complete;
+pub mod console;
+/// The `demo` table: a script that plays the editor's UI (v0.4).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod demo;
+/// The editor's Luau API (ADR-091): native only, as the editor is.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod editor;
+mod export_docs;
 mod host;
+mod late;
 mod node;
 pub mod reference;
+mod save_kit;
 mod storage;
 
+pub use export_docs::export_docs;
 pub use host::{LuaHost, LuauSource, ScriptInfo};
 
 use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, StdLib, Table};

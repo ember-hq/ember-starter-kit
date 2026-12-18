@@ -1,0 +1,12 @@
+// The title screen's steam (art/title_steam.png), drawn by tools/make_title.py.
+(
+    texture: "art/title_steam.png",
+    filter: Nearest,
+    frame_size: (9.0, 14.0),
+    columns: 4,
+    spacing: 2.0,
+    margin: 1.0,
+    clips: [
+        (name: "rise", frames: [6, 5, 4, 3, 2, 1, 0], fps: 5.0),
+    ],
+)

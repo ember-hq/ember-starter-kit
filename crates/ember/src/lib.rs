@@ -43,6 +43,9 @@
 pub use ember_core::MainLoop;
 pub use project::{ProjectRun, run_project};
 
+/// A dev run feeding the editor's Profiler tab from its own window.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod profile_pipe;
 /// Run a game from its project folder (`game.eproject`, ADR-067).
 pub mod project;
 pub use ember_render_macroquad::{WindowConfig, WindowIcon, run, run_window, run_window_with};

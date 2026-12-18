@@ -129,6 +129,15 @@ pub trait ScriptHost {
     /// The names of `instance`'s exported fields, sorted.
     fn exports(&self, instance: u64) -> Vec<String>;
 
+    /// Change an exported field of a running instance (the editor's
+    /// live inspector, D4): `value` is taken as the export's kind, as a
+    /// scene file's value is. Returns the value stored. A host that
+    /// cannot says so.
+    fn set_export(&self, instance: u64, key: &str, value: &Variant) -> Result<Variant, String> {
+        let _ = (instance, value);
+        Err(format!("cannot change `{key}` in this game's script host"))
+    }
+
     /// The node is gone: drop the instance.
     fn free(&self, instance: u64);
 
@@ -138,6 +147,94 @@ pub trait ScriptHost {
     /// calls it. A host that cannot reload returns nothing.
     fn reload_changed(&self) -> Vec<ScriptReload> {
         Vec::new()
+    }
+
+    /// Run a console line (D2): `source` is Luau the user typed (or a
+    /// tool sent), run in the game's own VM with its globals, between
+    /// passes, on `node` (the scene's root, checked out as for a
+    /// callback). [`NodeTree::run_console`](crate::NodeTree::run_console)
+    /// calls it. A host without a console says so.
+    fn console(&self, source: &str, node: &mut dyn Node, ctx: &mut NodeContext) -> ConsoleReply {
+        let _ = (source, node, ctx);
+        ConsoleReply::failed("this game's script host has no console")
+    }
+
+    /// What Tab completes in the console (ADR-106): the names that fit
+    /// the word before the cursor (`before` is the text up to it), found
+    /// without running any of the line: globals, the console's own
+    /// variables and helpers, and the fields of a table or a node after
+    /// `.` or `:`. Called as [`console`](Self::console) is, on the
+    /// scene's root. A host without a console completes nothing.
+    fn console_complete(
+        &self,
+        before: &str,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+    ) -> Completion {
+        let _ = (before, node, ctx);
+        Completion::default()
+    }
+}
+
+/// What Tab completes in a console (ADR-106): the word before the cursor
+/// starts at byte `start` of the text asked about, and `matches` are the
+/// names that fit it, sorted, each once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Completion {
+    pub start: usize,
+    pub matches: Vec<String>,
+}
+
+impl Completion {
+    /// The longest text every match starts with (empty with none).
+    pub fn common(&self) -> &str {
+        let Some(first) = self.matches.first() else {
+            return "";
+        };
+        let mut end = first.len();
+        for m in &self.matches[1..] {
+            end = first
+                .char_indices()
+                .zip(m.chars())
+                .take_while(|((_, a), b)| a == b)
+                .last()
+                .map_or(0, |((i, a), _)| i + a.len_utf8())
+                .min(end);
+        }
+        &first[..end]
+    }
+}
+
+/// What a console line gave back (D2): what it printed, its value, or
+/// its error. The same for the running game and for the editor's own
+/// console on the open scene.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConsoleReply {
+    /// One entry per `print` the line ran, oldest first.
+    pub printed: Vec<String>,
+    /// Its results as Luau would write them (`12`, `"hi"`,
+    /// `vec2(3, 4)`, `<Sprite Player>`), comma-separated; `None` for a
+    /// statement or no result.
+    pub value: Option<String>,
+    /// Why it stopped: `console:1: message`.
+    pub error: Option<String>,
+}
+
+impl ConsoleReply {
+    /// A reply that is only an error.
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self {
+            error: Some(message.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Every line to show, in order: prints, then the value or the error.
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = self.printed.clone();
+        out.extend(self.value.iter().cloned());
+        out.extend(self.error.iter().cloned());
+        out
     }
 }
 

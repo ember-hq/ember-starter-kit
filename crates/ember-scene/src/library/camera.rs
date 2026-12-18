@@ -77,20 +77,32 @@ pub struct Camera2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// On: this camera moves the view. Only one camera should be current.
     #[export]
     pub current: bool,
+    /// How much bigger the world looks: 1 is normal, 2 is twice as big.
     #[export]
     pub zoom: f32,
+    /// Moves the view from what it follows, in world pixels.
     #[export]
     pub offset: Vec2,
+    /// The node to keep in the middle, as a path from the camera (../Player).
+    /// Empty: the camera's own place.
     #[export]
     pub follow: String,
+    /// How fast the view glides to its target, per second. 0 snaps at once;
+    /// around 5 is a soft follow.
     #[export]
     pub smoothing: f32,
+    /// On: the view stays inside limit_min and limit_max.
     #[export]
     pub limits: bool,
+    /// The top-left corner the view may show, in world pixels, when limits is
+    /// on.
     #[export]
     pub limit_min: Vec2,
+    /// The bottom-right corner the view may show, in world pixels, when limits
+    /// is on.
     #[export]
     pub limit_max: Vec2,
     center: Option<Vec2>,

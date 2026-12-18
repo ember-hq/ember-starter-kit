@@ -16,6 +16,7 @@ use ember_core::math::Rect;
 use ember_scene::{NodeId, NodeTree};
 use ember_servers::RenderingServer;
 use glam::Vec2;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Desired size of the control `id`, children first (bottom-up):
@@ -28,18 +29,50 @@ pub fn measure_node(
     id: NodeId,
     available: Vec2,
 ) -> Option<Vec2> {
+    measure_cached(tree, registry, m, id, available, &mut MeasureCache::new()).map(|(s, _)| s)
+}
+
+/// Sizes measured during one layout pass, by control. Only subtrees whose
+/// size does not depend on the available space are kept
+/// ([`crate::Control::measure_uses_available`]), so a reused size is the
+/// one a new measure would give. Without it a pass measures each control
+/// once per level above it, text included.
+type MeasureCache = HashMap<NodeId, Vec2>;
+
+/// [`measure_node`] with the pass's cache. Also says whether the size
+/// depends on `available` (then it is not cached).
+fn measure_cached(
+    tree: &NodeTree,
+    registry: &ControlRegistry,
+    m: &Measure,
+    id: NodeId,
+    available: Vec2,
+    cache: &mut MeasureCache,
+) -> Option<(Vec2, bool)> {
+    if let Some(&size) = cache.get(&id) {
+        return Some((size, false));
+    }
     let control = registry.cast(tree.get(id)?)?;
     let own = control.measure(available, m).max(control.min_size());
-    let children: Vec<Vec2> = tree
-        .children(id)
-        .iter()
-        .filter_map(|&kid| measure_node(tree, registry, m, kid, available))
-        .collect();
-    Some(
-        control
-            .measure_children(own, &children)
-            .max(control.min_size()),
-    )
+    let mut uses_available = control.measure_uses_available();
+    let collapse = control.collapses_hidden();
+    let mut children: Vec<Vec2> = Vec::new();
+    for &kid in tree.children(id) {
+        if collapse && !shown(tree, registry, kid) {
+            continue;
+        }
+        if let Some((size, uses)) = measure_cached(tree, registry, m, kid, available, cache) {
+            children.push(size);
+            uses_available |= uses;
+        }
+    }
+    let size = control
+        .measure_children(own, &children)
+        .max(control.min_size());
+    if !uses_available {
+        cache.insert(id, size);
+    }
+    Some((size, uses_available))
 }
 
 /// Lay out every control under `parent` inside `content`, depth first.
@@ -60,11 +93,50 @@ pub fn layout_children(
     theme: &Arc<Theme>,
 ) {
     let m = Measure::new(render, theme);
-    let kids: Vec<NodeId> = tree.children(parent).to_vec();
+    layout_pass(
+        tree,
+        registry,
+        &m,
+        parent,
+        content,
+        theme,
+        &mut MeasureCache::new(),
+    );
+}
+
+/// One [`layout_children`] pass: measures are shared through `cache`.
+fn layout_pass(
+    tree: &mut NodeTree,
+    registry: &ControlRegistry,
+    m: &Measure,
+    parent: NodeId,
+    content: Rect,
+    theme: &Arc<Theme>,
+    cache: &mut MeasureCache,
+) {
+    let mut kids: Vec<NodeId> = tree.children(parent).to_vec();
+    // A box that collapses hidden children leaves them out: they keep
+    // their last rect (they are not drawn) and are marked laid out.
+    let collapse = tree
+        .get(parent)
+        .and_then(|n| registry.cast(n))
+        .is_some_and(|p| p.collapses_hidden());
+    if collapse {
+        kids.retain(|&id| {
+            if shown(tree, registry, id) {
+                return true;
+            }
+            if let Some(c) = tree.get_mut(id).and_then(|n| registry.cast_mut(n)) {
+                let key = c.base().layout_key();
+                c.base_mut().laid_out = Some(key);
+            }
+            false
+        });
+    }
     let infos: Vec<ChildLayout> = kids
         .iter()
         .filter_map(|&id| {
-            let desired = measure_node(tree, registry, &m, id, content.size())?;
+            let (desired, _) = measure_cached(tree, registry, m, id, content.size(), cache)?;
             let control = registry.cast(tree.get(id)?)?;
             Some(ChildLayout {
                 id,
@@ -93,14 +165,47 @@ pub fn layout_children(
         };
         control.base_mut().theme = Arc::clone(theme);
         control.set_rect(rect);
+        let key = control.base().layout_key();
+        control.base_mut().laid_out = Some(key);
         placed.push(rect);
         let inner = control.content_rect();
-        layout_children(tree, registry, render, info.id, inner, theme);
+        layout_pass(tree, registry, m, info.id, inner, theme, cache);
     }
 
     if let Some(p) = tree.get_mut(parent).and_then(|n| registry.cast_mut(n)) {
         p.children_arranged(&placed);
     }
+}
+
+/// `id` is a control that shows (unregistered nodes count as shown: they
+/// are skipped anyway).
+fn shown(tree: &NodeTree, registry: &ControlRegistry, id: NodeId) -> bool {
+    tree.get(id)
+        .and_then(|n| registry.cast(n))
+        .is_none_or(|c| c.base().visible)
+}
+
+/// Some control under `parent` was moved, resized or shown since the
+/// last [`layout_children`] (its anchors, offset, minimum size or
+/// visibility changed, or it is new): its rect is stale.
+pub fn needs_layout(tree: &NodeTree, registry: &ControlRegistry, parent: NodeId) -> bool {
+    // A box that collapses hidden children leaves their subtrees out of
+    // the layout: what is inside a hidden one is never laid out, and only
+    // matters once it shows (its own key changes then).
+    let collapse = tree
+        .get(parent)
+        .and_then(|n| registry.cast(n))
+        .is_some_and(|p| p.collapses_hidden());
+    tree.children(parent).iter().any(|&id| {
+        let Some(c) = tree.get(id).and_then(|n| registry.cast(n)) else {
+            return false;
+        };
+        let base = c.base();
+        if base.laid_out != Some(base.layout_key()) {
+            return true;
+        }
+        !(collapse && !base.visible) && needs_layout(tree, registry, id)
+    })
 }
 
 // --- Centring (was `ember_stdlib::layout`, ADR-065) ---

@@ -80,7 +80,7 @@ impl PhysicsWorld {
             let owner = parent.and_then(|p| Some((p, shape_owner(tree.get(p)?)?)));
             let Some((body, owner)) = owner else {
                 if self.warned.insert(id) {
-                    eprintln!(
+                    ember_core::log_warn!(
                         "⚠️  {}: a CollisionShape2D needs an Area2D or a body as its parent; ignored",
                         shape_name(tree, id)
                     );

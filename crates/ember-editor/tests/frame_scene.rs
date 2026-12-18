@@ -1,7 +1,8 @@
-//! Tools › Frame Whole Scene (F): a level larger than the game's screen
-//! is seen whole in the edit view, and clicks still land on its nodes.
-//! Without it, the part past the first screen could not be seen or
-//! edited in the editor (M4).
+//! View › Frame Selection (F, the whole scene with nothing selected): a
+//! level larger than the game's screen is seen whole in the edit view,
+//! and clicks still land on its nodes. Without it, the part past the
+//! first screen could not be seen or edited in the editor (M4).
+//! Cmd/Ctrl+0 fits the game's screen again (D7.4).
 
 mod nodes;
 
@@ -109,23 +110,31 @@ fn f_frames_the_whole_scene_and_back() {
     );
 
     press(&mut e, Key::F);
-    let view = app(&e).layout.view.expect("the scene is framed");
-    assert!(
-        view.x <= 0.0 && view.y <= 0.0,
-        "the screen is part of it: {view:?}"
-    );
-    assert!(
-        view.x + view.w >= 1010.0 && view.y + view.h >= 310.0,
-        "{view:?}"
-    );
+    let view = app(&e).layout.view;
+    assert!(!view.fit, "the scene is framed");
+    let area = app(&e).layout.preview();
+    let camera = preview_camera(Some(VIEWPORT), &app(&e).layout);
+    for corner in [Vec2::ZERO, Vec2::new(1020.0, 320.0)] {
+        assert!(
+            inside(area, camera.world_to_screen(corner)),
+            "the screen and the box are in it: {corner}"
+        );
+    }
     let at = box_on_screen(&e);
     assert!(inside(preview, at), "the box at {at} shows in {preview:?}");
     let want =
         preview_camera(Some(VIEWPORT), &app(&e).layout).world_to_screen(Vec2::new(1000.0, 300.0));
     assert!((at - want).length() < 0.01);
 
-    press(&mut e, Key::F);
-    assert_eq!(app(&e).layout.view, None, "the game's screen again");
+    step(
+        &mut e,
+        Input {
+            keys_pressed: vec![Key::Num0],
+            keys_down: vec![Key::LeftControl, Key::Num0],
+            ..Input::default()
+        },
+    );
+    assert!(app(&e).layout.view.fit, "the game's screen again");
 }
 
 #[test]

@@ -2,7 +2,9 @@
 
 use crate::{AssetError, Uid};
 use ember_core::Image;
-use ember_servers::{AudioClipId, AudioServer, FontId, RenderingServer, TextureId};
+use ember_servers::{
+    AudioClipId, AudioServer, FontId, RenderingServer, ServerError, ShaderCode, ShaderId, TextureId,
+};
 use serde::de::DeserializeOwned;
 use std::path::Path;
 
@@ -174,6 +176,54 @@ impl Asset for AudioClip {
         let fresh = Self::load(bytes, ctx)?;
         if let Some(a) = ctx.audio.as_deref_mut() {
             a.destroy_clip(current.id);
+        }
+        *current = fresh;
+        Ok(())
+    }
+}
+
+/// A custom shader (`.eshader`, v0.4 L2, ADR-097): its parameters, and
+/// the renderer's compiled program. A file that does not parse or
+/// compile fails with [`AssetError::Shader`], `path:line: message`; a
+/// hot reload that fails keeps the shader before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shader {
+    pub id: ShaderId,
+    pub code: ShaderCode,
+}
+
+impl Asset for Shader {
+    fn extensions() -> &'static [&'static str] {
+        &["eshader"]
+    }
+
+    fn load(bytes: &[u8], ctx: &mut AssetLoadContext) -> Result<Self, AssetError> {
+        let path = ctx.path.display().to_string();
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| AssetError::Shader(format!("{path}: not UTF-8 text")))?;
+        let code = ShaderCode::parse(&path, text).map_err(|e| AssetError::Shader(e.to_string()))?;
+        let rendering = ctx
+            .rendering
+            .as_deref_mut()
+            .ok_or(AssetError::NeedsRenderer(path.clone()))?;
+        let id = rendering.create_shader(&code).map_err(|e| match e {
+            ServerError::Backend(m) => AssetError::Shader(m),
+            ServerError::NotSupported => {
+                AssetError::Shader(format!("{path}: this renderer draws no custom shader"))
+            }
+            other => AssetError::Shader(format!("{path}: {other}")),
+        })?;
+        Ok(Self { id, code })
+    }
+
+    fn reload(
+        current: &mut Self,
+        bytes: &[u8],
+        ctx: &mut AssetLoadContext,
+    ) -> Result<(), AssetError> {
+        let fresh = Self::load(bytes, ctx)?;
+        if let Some(r) = ctx.rendering.as_deref_mut() {
+            r.destroy_shader(current.id);
         }
         *current = fresh;
         Ok(())

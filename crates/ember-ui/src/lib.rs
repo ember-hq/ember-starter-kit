@@ -39,25 +39,34 @@ mod route;
 mod signals;
 pub mod text;
 mod theme;
+pub mod tooltip;
 pub mod widgets;
 
 pub use classes::{UI_CLASSES, register_classes};
 pub use control::{
-    ChildLayout, Control, ControlBase, ControlExt, draw_control_after_children, draw_control_node,
+    ChildLayout, Control, ControlBase, ControlExt, KeyMods, draw_control_after_children,
+    draw_control_node,
 };
-pub use draw::UiDrawContext;
+pub use draw::{FOCUS_RING, SHADOW_DROP, SHADOW_SPREAD, UiDrawContext, draw_shadow};
 pub use focus::FocusManager;
 pub use layout::{Anchors, HBox, Margins, Stretch, StretchMode, VBox};
 pub use measure::Measure;
 pub use registry::ControlRegistry;
 pub use root::UiRoot;
+pub use route::{DOUBLE_CLICK_SLOP, DOUBLE_CLICK_TIME, collect_controls};
 pub use signals::{
     ButtonClicked, FocusChanged, TextChanged, TextSubmitted, ValueChanged, register_script_signals,
 };
-pub use theme::Theme;
+pub use theme::{
+    CARET_BLINK, FontRole, MOTION_TIME, TextRole, Theme, contrast, ease, mix, step_toward,
+    with_alpha,
+};
+pub use tooltip::{TOOLTIP_DELAY, Tooltip};
 pub use widgets::{
-    Alignment, Button, ButtonState, ButtonStyle, FillDirection, Image, ImageMode, Label, Panel,
-    ProgressBar, ScrollContainer, TextEdit, TextInput,
+    Alignment, Button, ButtonIcon, ButtonState, ButtonStyle, FillDirection, Icon, IconImage, Image,
+    ImageMode, Joined, Keycap, KeycapClosed, Label, OptionButton, OptionPicked, Panel, PopupFrame,
+    PopupItem, PopupList, PopupOpen, PopupPlace, ProgressBar, ScrollContainer, SegmentPicked,
+    Segmented, Splitter, SplitterEdge, SplitterMoved, Switch, TextEdit, TextInput, Toggled,
 };
 
 /// Draw layer of every UI node: above the game world.
@@ -95,6 +104,9 @@ macro_rules! control_node {
             fn draws_with_children(&self) -> bool {
                 true
             }
+            fn is_ui(&self) -> bool {
+                true
+            }
             fn ready(&mut self, ctx: &mut $crate::__private::NodeContext) {
                 $crate::Control::control_ready(self, ctx);
             }
@@ -109,10 +121,13 @@ macro_rules! control_node {
 
 pub mod prelude {
     pub use crate::{
-        Alignment, Anchors, Button, ButtonClicked, ButtonState, ButtonStyle, ChildLayout, Control,
-        ControlBase, ControlExt, ControlRegistry, FillDirection, FocusChanged, FocusManager, HBox,
-        Image, ImageMode, Label, Margins, Measure, Panel, ProgressBar, ScrollContainer, Stretch,
-        StretchMode, TextChanged, TextEdit, TextInput, TextSubmitted, Theme, UI_Z, UiDrawContext,
-        UiRoot, VBox, ValueChanged, control_node,
+        Alignment, Anchors, Button, ButtonClicked, ButtonIcon, ButtonState, ButtonStyle,
+        ChildLayout, Control, ControlBase, ControlExt, ControlRegistry, FillDirection,
+        FocusChanged, FocusManager, FontRole, HBox, Icon, IconImage, Image, ImageMode, Joined,
+        KeyMods, Keycap, KeycapClosed, Label, Margins, Measure, OptionButton, OptionPicked, Panel,
+        PopupItem, PopupList, PopupOpen, PopupPlace, ProgressBar, ScrollContainer, SegmentPicked,
+        Segmented, Splitter, SplitterEdge, SplitterMoved, Stretch, StretchMode, Switch,
+        TextChanged, TextEdit, TextInput, TextRole, TextSubmitted, Theme, Toggled, UI_Z,
+        UiDrawContext, UiRoot, VBox, ValueChanged, control_node,
     };
 }

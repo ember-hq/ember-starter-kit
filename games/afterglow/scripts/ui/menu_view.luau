@@ -36,7 +36,8 @@ local function draw(v)
     v.rows[i].text = if item then label(item) else ""
     v.rows[i].color = if i == v.sel then ON else OFF
   end
-  place.centre(v.cursor, vec2(v.cursor_x, v.top + (v.sel - 1) * 12 + 2))
+  -- A line's small letters are centred 3 px under its top.
+  place.centre(v.cursor, vec2(v.cursor_x, v.top + (v.sel - 1) * 12 + 3))
 end
 
 -- `items`: { label = string or function returning one, run = function,

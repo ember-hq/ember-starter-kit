@@ -10,6 +10,9 @@
             name: "Camera2D",
             class: "Camera2D",
             parent: ".",
+            properties: {
+                "position": Vec2(480.0, 270.0),
+            },
         ),
     ],
 )

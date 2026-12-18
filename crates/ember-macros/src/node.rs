@@ -83,6 +83,45 @@ struct Exported {
     /// `#[transform]`: a `Transform2D` field saved as `position`,
     /// `rotation` and `scale` (ADR-064).
     transform: bool,
+    /// The first paragraph of the field's doc comment, on one line: what
+    /// the property does, for the inspector's tooltip and `classes`.
+    doc: String,
+}
+
+/// The first paragraph of the `///` comment in `attrs`, its lines joined
+/// with spaces and its backticks dropped ("" without one).
+fn doc_of(attrs: &[syn::Attribute]) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for attr in attrs.iter().filter(|a| a.path().is_ident("doc")) {
+        let syn::Meta::NameValue(nv) = &attr.meta else {
+            continue;
+        };
+        let syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(s),
+            ..
+        }) = &nv.value
+        else {
+            continue;
+        };
+        let value = s.value();
+        // Each `///` line is an attribute of its own; an empty one ends
+        // the paragraph.
+        if value.trim().is_empty() && !words.is_empty() {
+            return words.join(" ");
+        }
+        for line in value.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                if !words.is_empty() {
+                    return words.join(" ");
+                }
+                continue;
+            }
+            // Plain text: the inspector shows no Markdown.
+            words.push(line.replace('`', ""));
+        }
+    }
+    words.join(" ")
 }
 
 /// `#[export]` fields, in declaration order (ADR-037).
@@ -119,6 +158,7 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
                 ty: field.ty.clone(),
                 values: None,
                 transform: true,
+                doc: String::new(),
             });
             continue;
         }
@@ -177,6 +217,7 @@ fn exported_fields(input: &DeriveInput) -> Result<Vec<Exported>> {
             ty: field.ty.clone(),
             values,
             transform: false,
+            doc: doc_of(&field.attrs),
         });
     }
     Ok(out)
@@ -234,8 +275,24 @@ fn property_methods(fields: &[Exported], core: &TokenStream, scene: &TokenStream
             }
         }
     };
+    // A field's own comment, else the engine's words for a common key
+    // (`position`, `z`, `material`…).
+    let documented = fields.iter().filter(|f| !f.doc.is_empty()).map(|f| {
+        let key = f.ident.unraw().to_string();
+        let doc = &f.doc;
+        quote! { #key => #doc, }
+    });
+    let doc = quote! {
+        fn property_doc(&self, key: &str) -> &'static str {
+            match key {
+                #(#documented)*
+                _ => #scene::common_property_doc(key),
+            }
+        }
+    };
     quote! {
         #hint
+        #doc
         #transform
         fn property_list(&self) -> &'static [&'static str] {
             &[#(#keys),*]

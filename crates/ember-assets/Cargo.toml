@@ -13,3 +13,4 @@ ember-servers.workspace = true
 serde.workspace = true
 ron.workspace = true
 png.workspace = true
+miniz_oxide.workspace = true

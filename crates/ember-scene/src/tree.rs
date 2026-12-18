@@ -28,6 +28,9 @@ struct NodeSlot {
     /// The node's name while it is checked out, so paths through it
     /// still resolve (a signal handler run from its callback, U4).
     out_name: Option<String>,
+    /// Its transform, kept while the node is checked out: where its
+    /// children are then (v0.4 Q2).
+    out_transform: Option<ember_core::math::Transform2D>,
 }
 
 enum DeferredCmd {
@@ -55,6 +58,8 @@ pub struct NodeTree {
     time: f64,
     needs_ready: bool,
     quit: bool,
+    /// What nodes asked of the window, until the loop takes it (ADR-093).
+    requests: Vec<ember_core::PlatformRequest>,
     signals: SignalTable,
     deferred_emits: Vec<DeferredEmit>,
     /// Members of each group, in join order (ADR-051). A group with no
@@ -91,11 +96,16 @@ pub struct NodeTree {
     paused: bool,
     /// Multiplies every pass's `dt` (U3).
     time_scale: TimeScale,
+    /// Every light's shadows turned off at once (v0.4 L3, ADR-101).
+    shadows_off: bool,
+    /// Where each frame's time goes, when on (v0.4 D3).
+    profiler: crate::profiler::Profiler,
     /// Nodes whose process mode is not `Inherit`.
     process_modes: std::collections::HashMap<NodeId, ProcessMode>,
 }
 
-/// Whether a node processes while the tree is paused (v0.3 U3).
+/// Whether a node processes while the tree is paused (v0.3 U3), or at
+/// all (`Disabled`, v0.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProcessMode {
     /// As its parent; a top node is `Pausable`.
@@ -105,6 +115,32 @@ pub enum ProcessMode {
     Pausable,
     /// Runs while paused too: menus, overlays, the pause screen itself.
     Always,
+    /// Never processes, paused tree or not, and nor does anything under
+    /// it, whatever their own modes: a `Tween` holds still, a `Timer`
+    /// stops counting, a player plays nothing. `ready` and `draw` still
+    /// run. The editor's pause toggle in the Scene tree sets it.
+    Disabled,
+}
+
+impl ProcessMode {
+    /// Every mode, in the order the docs list them.
+    pub const ALL: [Self; 4] = [Self::Inherit, Self::Pausable, Self::Always, Self::Disabled];
+
+    /// The mode's name in scene files and scripts: `"inherit"`,
+    /// `"pausable"`, `"always"` or `"disabled"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Inherit => "inherit",
+            Self::Pausable => "pausable",
+            Self::Always => "always",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    /// The mode named `name` (see [`Self::name`]).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.name() == name)
+    }
 }
 
 /// The tree's time scale: 1 by default.
@@ -158,6 +194,7 @@ impl NodeTree {
             groups: Vec::new(),
             sounds: Vec::new(),
             out_name: None,
+            out_transform: None,
         })
     }
 
@@ -434,11 +471,20 @@ impl NodeTree {
         std::mem::take(&mut self.script_warnings)
     }
 
+    /// Report a mistake that is not a script's (a shader that does not
+    /// compile, v0.4 L2): printed, and kept for
+    /// [`take_script_errors`](Self::take_script_errors), which the
+    /// editor's Output shows. The game goes on.
+    pub fn report_error(&mut self, message: String) {
+        ember_core::log_error!("⚠️  {message}");
+        self.script_errors.push(message);
+    }
+
     /// Report a mistake in a script that does not stop it: printed, and
     /// kept for [`take_script_warnings`](Self::take_script_warnings). A
     /// script host calls it, once per mistake.
     pub fn script_warning(&mut self, message: String) {
-        eprintln!("⚠️  script warning: {message}");
+        ember_core::log_warn!("⚠️  script warning: {message}");
         self.script_warnings.push(message);
     }
 
@@ -463,6 +509,83 @@ impl NodeTree {
             }
         }
         reloaded
+    }
+
+    /// Run a console line in the game's script host (D2), between
+    /// passes: the scene's root is checked out as the running node (a
+    /// script's `tree.spawn` puts a scene under it), and what the line
+    /// spawns or removes is in the tree when this returns. A scene
+    /// change it asks for waits for the loop, as one asked by a script.
+    pub fn run_console(&mut self, servers: &mut Servers, source: &str) -> crate::ConsoleReply {
+        use crate::ConsoleReply;
+        let Some(host) = servers.scripts else {
+            return ConsoleReply::failed("this game runs no scripts: the console needs Luau");
+        };
+        self.flush(servers);
+        let Some(root) = self.root else {
+            return ConsoleReply::failed("no scene is running");
+        };
+        let Some(mut node) = self.check_out(root) else {
+            return ConsoleReply::failed("the scene's root is busy");
+        };
+        let reply = {
+            let mut ctx = NodeContext::new(self, servers, root, 0.0);
+            host.console(source, node.as_mut(), &mut ctx)
+        };
+        self.check_in(root, node);
+        self.flush(servers);
+        reply
+    }
+
+    /// What Tab completes in the console for `before`, the line up to
+    /// the cursor (ADR-106): asked of the script host with the scene's
+    /// root checked out, as [`run_console`](Self::run_console) does, but
+    /// nothing runs and nothing is flushed.
+    pub fn complete_console(&mut self, servers: &mut Servers, before: &str) -> crate::Completion {
+        let (Some(host), Some(root)) = (servers.scripts, self.root) else {
+            return crate::Completion::default();
+        };
+        let Some(mut node) = self.check_out(root) else {
+            return crate::Completion::default();
+        };
+        let completion = {
+            let mut ctx = NodeContext::new(self, servers, root, 0.0);
+            host.console_complete(before, node.as_mut(), &mut ctx)
+        };
+        self.check_in(root, node);
+        completion
+    }
+
+    // --- Profiling (v0.4 D3, ADR-099) ---
+
+    /// Time each frame (see [`profiler`](crate::profiler)). Off by
+    /// default; off, each place it would measure costs a `bool` test.
+    pub fn set_profiling(&mut self, on: bool) {
+        self.profiler.set_on(on);
+    }
+
+    pub fn profiling(&self) -> bool {
+        self.profiler.is_on()
+    }
+
+    /// The last frame the loop closed ([`end_profile_frame`](Self::end_profile_frame)).
+    pub fn profile(&self) -> &crate::profiler::FrameProfile {
+        self.profiler.last()
+    }
+
+    /// Close the frame: the loop calls it after drawing, with the time
+    /// `draw` took and the draw requests it made. Nothing when off.
+    pub fn end_profile_frame(&mut self, draw_secs: f64, draw_calls: u64) {
+        if self.profiler.is_on() {
+            let nodes = self.len();
+            self.profiler
+                .end_frame(self.frame, draw_secs, draw_calls, nodes);
+        }
+    }
+
+    /// The profiler, for a script's call timed elsewhere.
+    pub(crate) fn profiler_mut(&mut self) -> &mut crate::profiler::Profiler {
+        &mut self.profiler
     }
 
     // --- Queries ---
@@ -599,6 +722,17 @@ impl NodeTree {
 
     pub fn quit_requested(&self) -> bool {
         self.quit
+    }
+
+    /// Ask the window for something (ADR-093): carried out after the
+    /// frame, in order.
+    pub fn request_platform(&mut self, request: ember_core::PlatformRequest) {
+        self.requests.push(request);
+    }
+
+    /// The window requests made since the last call.
+    pub fn take_platform_requests(&mut self) -> Vec<ember_core::PlatformRequest> {
+        std::mem::take(&mut self.requests)
     }
 
     /// Completed `process` passes. During the first pass it is `0`.
@@ -873,12 +1007,15 @@ impl NodeTree {
     /// Variable-step pass: top-down, child insertion order.
     pub fn process(&mut self, servers: &mut Servers, dt: f32) {
         let dt = dt * self.time_scale.0;
+        let mark = self.profiler.mark();
         self.view_set = false;
         self.time += f64::from(dt.max(0.0));
         self.flush(servers);
         let hook = Some(crate::script::Callback::Process(dt));
         self.run_pass(servers, dt, hook, |node, ctx| node.process(dt, ctx));
         self.flush(servers);
+        self.profiler
+            .pass_done(mark, crate::profiler::Part::Process);
         if !self.view_set {
             self.view = None;
         }
@@ -898,6 +1035,13 @@ impl NodeTree {
     /// only `Always` nodes run, and bodies and areas are left as they
     /// are (no sync, no area events).
     pub fn physics_process(&mut self, servers: &mut Servers, fixed_dt: f32) {
+        let mark = self.profiler.mark();
+        self.physics_pass(servers, fixed_dt);
+        self.profiler
+            .pass_done(mark, crate::profiler::Part::Physics);
+    }
+
+    fn physics_pass(&mut self, servers: &mut Servers, fixed_dt: f32) {
         let fixed_dt = fixed_dt * self.time_scale.0;
         if self.paused {
             self.flush(servers);
@@ -1006,6 +1150,11 @@ impl NodeTree {
                 }
                 in_screen = item.screen;
             }
+            // UI drawing is timed apart when profiling (v0.4 D3).
+            let ui_start = match self.profiler.is_on() && node.is_ui() {
+                true => ember_core::perf::now(),
+                false => None,
+            };
             let wanted = (item.space != Affine2::IDENTITY).then_some(item.space);
             if wanted != pushed {
                 if pushed.is_some() {
@@ -1018,15 +1167,30 @@ impl NodeTree {
             }
             match item.kind {
                 DrawKind::Node => {
+                    if let Some(ambient) = node.darkness() {
+                        // Lights stand in the world, not in this node.
+                        if pushed.take().is_some() {
+                            ctx.render().pop_transform();
+                        }
+                        let (lights, shadows) = self.lights(&items, item, ctx);
+                        ctx.render().draw_lights(ambient, &lights, &shadows);
+                    }
                     ctx.render().set_z(item.z);
-                    node.draw(ctx);
+                    draw_shaded(ctx, node, item.space);
                 }
                 DrawKind::After => {
                     ctx.render().set_z(item.z);
+                    set_blend(ctx, node);
                     node.draw_after_children(ctx);
                 }
                 DrawKind::Subtree => self.draw_subtree(item.id, item.z, ctx),
             }
+            if let (Some(start), Some(end)) = (ui_start, ui_start.and(ember_core::perf::now())) {
+                self.profiler.add_ui_draw(end - start);
+            }
+        }
+        if ctx.render().blend() != ember_servers::BlendMode::Alpha {
+            ctx.render().set_blend(ember_servers::BlendMode::Alpha);
         }
         if pushed.is_some() {
             ctx.render().pop_transform();
@@ -1038,6 +1202,51 @@ impl NodeTree {
             ctx.render().set_camera(screen);
             ctx.clear_cameras();
         }
+    }
+
+    /// The lights on the same canvas as `dark`, a darkness drawn there,
+    /// and what casts each one's shadows there (ADR-101): nothing for a
+    /// light without `shadows`, when they are all off, or on a renderer
+    /// that cannot draw them.
+    fn lights(
+        &self,
+        items: &[DrawItem],
+        dark: &DrawItem,
+        ctx: &mut DrawContext,
+    ) -> (Vec<ember_servers::Light>, Vec<ember_servers::Outlines>) {
+        let here = |i: &&DrawItem| {
+            matches!(i.kind, DrawKind::Node) && (i.layer, i.screen) == (dark.layer, dark.screen)
+        };
+        let lights: Vec<_> = items
+            .iter()
+            .filter(here)
+            .filter_map(|i| self.get(i.id)?.light(i.space))
+            .collect();
+        let shaded = !self.shadows_off
+            && lights.iter().any(|l| l.shadows)
+            && ctx.render().supports(ember_servers::RenderFeature::Shadows);
+        if !shaded {
+            return (lights, Vec::new());
+        }
+        let casters: Vec<(&dyn Node, Affine2)> = items
+            .iter()
+            .filter(here)
+            .filter_map(|i| self.get(i.id).map(|n| (n, i.space)))
+            .filter(|(n, _)| n.casts_shadow())
+            .collect();
+        let shadows = lights
+            .iter()
+            .map(|light| {
+                let mut out = ember_servers::Outlines::new();
+                if light.shadows {
+                    for (node, space) in &casters {
+                        node.occluders(*space, light, &mut out);
+                    }
+                }
+                out
+            })
+            .collect();
+        (lights, shadows)
     }
 
     /// The `z` the tree draws `id` at: its own plus its ancestors', from
@@ -1069,7 +1278,8 @@ impl NodeTree {
         let mut cur = Some(id);
         while let Some(n) = cur {
             let node = self.get(n);
-            if let Some(t) = node.and_then(|node| node.transform()) {
+            let out = || self.nodes.get(n).and_then(|s| s.out_transform.as_ref());
+            if let Some(t) = node.and_then(|node| node.transform()).or_else(out) {
                 global = t.to_affine() * global;
             }
             // A canvas layer is a screen space of its own (U4).
@@ -1079,6 +1289,16 @@ impl NodeTree {
             cur = self.parent(n);
         }
         global
+    }
+
+    /// Where the running (checked out) node `id` is now: it may have
+    /// moved since its callback began. Script hosts call it before they
+    /// ask for a place in the world.
+    #[doc(hidden)]
+    pub fn note_place(&mut self, id: NodeId, place: Option<ember_core::math::Transform2D>) {
+        if let Some(slot) = self.nodes.get_mut(id).filter(|s| s.node.is_none()) {
+            slot.out_transform = place;
+        }
     }
 
     /// The world point of `id`'s local origin.
@@ -1125,7 +1345,7 @@ impl NodeTree {
                 self.needs_ready = false;
                 let message = "nodes never stopped spawning or emitting: does a `ready` spawn \
                                its own scene?";
-                eprintln!("⚠️  script error: {message}");
+                ember_core::log_error!("⚠️  script error: {message}");
                 self.script_errors.push(message.into());
                 break;
             }
@@ -1148,6 +1368,7 @@ impl NodeTree {
             groups: Vec::new(),
             sounds: Vec::new(),
             out_name: None,
+            out_transform: None,
         });
         self.pending.push(DeferredCmd::Activate(id));
         if let Some(parent) = parent {
@@ -1242,7 +1463,7 @@ impl NodeTree {
             .pass_tops()
             .into_iter()
             .flat_map(|top| self.preorder(top))
-            .filter(|&id| !self.paused || self.runs_while_paused(id))
+            .filter(|&id| self.processes(id))
             .collect();
         for id in order {
             self.with_node(id, servers, delta, hook, &mut call);
@@ -1252,7 +1473,8 @@ impl NodeTree {
     // --- Pause and time scale (v0.3 U3) ---
 
     /// Pause or resume: while paused, `process` and `physics_process`
-    /// run only the nodes whose [`ProcessMode`] comes out `Always`;
+    /// run only the nodes whose [`ProcessMode`] comes out `Always` (and
+    /// none under a `Disabled` node, paused or not);
     /// bodies and areas stand still. `ready`, `draw` and scene changes
     /// go on.
     pub fn set_paused(&mut self, paused: bool) {
@@ -1278,6 +1500,19 @@ impl NodeTree {
         self.time_scale.0
     }
 
+    /// Turn every light's shadows off (`false`) or back on (v0.4 L3,
+    /// ADR-101): for a game's settings, or a slow machine. A light still
+    /// casts them only if its own `shadows` are on. Kept through scene
+    /// changes.
+    pub fn set_shadows(&mut self, on: bool) {
+        self.shadows_off = !on;
+    }
+
+    /// Whether lights may cast shadows (`true` unless turned off).
+    pub fn shadows(&self) -> bool {
+        !self.shadows_off
+    }
+
     /// `id`'s own process mode (`Inherit` unless set).
     pub fn set_process_mode(&mut self, id: NodeId, mode: ProcessMode) {
         if mode == ProcessMode::Inherit {
@@ -1292,17 +1527,50 @@ impl NodeTree {
     }
 
     /// Whether `id` runs while paused: the first mode that is not
-    /// `Inherit` on the way up, `Pausable` at the top.
+    /// `Inherit` on the way up, `Pausable` at the top. Never under a
+    /// `Disabled` node.
     pub fn runs_while_paused(&self, id: NodeId) -> bool {
+        if self.is_process_disabled(id) {
+            return false;
+        }
         let mut cur = Some(id);
         while let Some(n) = cur {
             match self.process_mode(n) {
                 ProcessMode::Always => return true,
-                ProcessMode::Pausable => return false,
+                ProcessMode::Pausable | ProcessMode::Disabled => return false,
                 ProcessMode::Inherit => cur = self.parent(n),
             }
         }
         false
+    }
+
+    /// `id` or a node above it is `Disabled`: it does not process.
+    pub fn is_process_disabled(&self, id: NodeId) -> bool {
+        if !self
+            .process_modes
+            .values()
+            .any(|m| *m == ProcessMode::Disabled)
+        {
+            return false;
+        }
+        let mut cur = Some(id);
+        while let Some(n) = cur {
+            if self.process_mode(n) == ProcessMode::Disabled {
+                return true;
+            }
+            cur = self.parent(n);
+        }
+        false
+    }
+
+    /// Whether `id`'s `process` and `physics_process` run this pass: not
+    /// disabled, and the tree is not paused or it runs while paused.
+    pub fn processes(&self, id: NodeId) -> bool {
+        if self.paused {
+            self.runs_while_paused(id)
+        } else {
+            !self.is_process_disabled(id)
+        }
     }
 
     /// Check `id`'s node out of its slot, run `call` with a context, then
@@ -1326,18 +1594,38 @@ impl NodeTree {
             return;
         };
         slot.out_name = Some(node.name().to_string());
+        slot.out_transform = node.transform().copied();
         // The script's instance, made on its first callback. A fresh one
         // gets `ready` first, whatever the callback.
         let (instance, fresh) = match hook {
             Some(_) => self.script_instance(id, servers),
             None => (None, false),
         };
+        // Profiling (v0.4 D3): UI nodes' own work, and the script's time
+        // by its file.
+        let profiling = self.profiler.is_on();
+        let ui = profiling && node.is_ui();
+        let path = match (profiling, instance) {
+            (true, Some(_)) => self.scripts.get(&id).map(|s| s.path.clone()),
+            _ => None,
+        };
         let mut error = None;
         {
             let mut ctx = NodeContext::new(self, servers, id, delta);
+            let start = if ui { ember_core::perf::now() } else { None };
             call(node.as_mut(), &mut ctx);
+            if let (Some(start), Some(end)) = (start, start.and(ember_core::perf::now())) {
+                ctx.tree().profiler.add_ui(end - start);
+            }
             if let (Some(instance), Some(hook), Some(host)) = (instance, hook, ctx.scripts()) {
-                let mut run = |cb| host.call(instance, cb, node.as_mut(), &mut ctx);
+                let mut run = |cb| {
+                    let timed = path.is_some() && ctx.tree().profiler.script_begin();
+                    let result = host.call(instance, cb, node.as_mut(), &mut ctx);
+                    if let (true, Some(path)) = (timed, &path) {
+                        ctx.tree().profiler.script_end(path);
+                    }
+                    result
+                };
                 let ready = match (fresh, hook) {
                     (true, crate::script::Callback::Ready) | (false, _) => Ok(()),
                     (true, _) => run(crate::script::Callback::Ready),
@@ -1352,6 +1640,7 @@ impl NodeTree {
             Some(slot) => {
                 slot.node = Some(node);
                 slot.out_name = None;
+                slot.out_transform = None;
             }
             None => node.finalize(),
         }
@@ -1402,6 +1691,7 @@ impl NodeTree {
         }
         let node = slot.node.take()?;
         slot.out_name = Some(node.name().to_string());
+        slot.out_transform = node.transform().copied();
         Some(node)
     }
 
@@ -1412,6 +1702,7 @@ impl NodeTree {
             Some(slot) => {
                 slot.node = Some(node);
                 slot.out_name = None;
+                slot.out_transform = None;
             }
             None => node.finalize(),
         }
@@ -1422,7 +1713,7 @@ impl NodeTree {
         if let Some(script) = self.scripts.get_mut(&id) {
             script.fail();
         }
-        eprintln!("⚠️  script error: {message}");
+        ember_core::log_error!("⚠️  script error: {message}");
         self.script_errors.push(message);
     }
 
@@ -1501,6 +1792,7 @@ impl NodeTree {
             _ => false,
         };
         ctx.render().set_z(z);
+        set_blend(ctx, node);
         node.draw(ctx);
         let children = self.children(id);
         for child in children {
@@ -1510,6 +1802,7 @@ impl NodeTree {
         if !children.is_empty() {
             ctx.render().set_z(z);
         }
+        set_blend(ctx, node);
         node.draw_after_children(ctx);
         if pushed {
             ctx.render().pop_transform();
@@ -1566,6 +1859,88 @@ struct DrawItem {
     /// The node's space (or, for `Subtree`, its parent's) from the top.
     space: Affine2,
     kind: DrawKind,
+}
+
+/// Draw `node`, through its material when the tree does that (v0.4
+/// L2): on a layer laid through the shader, or as a screen effect. A
+/// material that cannot draw (none, a broken file, a backend without
+/// layers) leaves the plain draw. `space` maps the node's own space to
+/// the camera's.
+fn draw_shaded(ctx: &mut DrawContext, node: &dyn Node, space: Affine2) {
+    use crate::material::Shading;
+    let shaded = node
+        .material()
+        .filter(|m| !matches!(m.shading, Shading::Own) && !m.name.is_empty());
+    let Some(m) = shaded else {
+        set_blend(ctx, node);
+        node.draw(ctx);
+        return;
+    };
+    let mut buf = [[0.0; 4]; ember_servers::shader::MAX_PARAMS];
+    let time = ctx.time();
+    let Some(material) = m.resolve(time, &mut buf) else {
+        set_blend(ctx, node);
+        node.draw(ctx);
+        return;
+    };
+    let view = {
+        let r = ctx.render();
+        r.visible_area().unwrap_or_else(|| r.viewport())
+    };
+    match m.shading {
+        Shading::Screen => {
+            set_blend(ctx, node);
+            ctx.render().draw_screen_material(view, &material);
+        }
+        Shading::Layer(local) => {
+            let area = match local {
+                Some(rect) => screen_box(ctx.render().camera(), space, rect),
+                None => view,
+            };
+            if ctx.render().begin_layer(area) {
+                if ctx.render().blend() != ember_servers::BlendMode::Alpha {
+                    ctx.render().set_blend(ember_servers::BlendMode::Alpha);
+                }
+                node.draw(ctx);
+                set_blend(ctx, node);
+                ctx.render().end_layer(&material);
+            } else {
+                set_blend(ctx, node);
+                node.draw(ctx);
+            }
+        }
+        Shading::Own => unreachable!("filtered above"),
+    }
+}
+
+/// The screen box around `rect` (a node's own space), through `space`
+/// and the camera.
+fn screen_box(
+    camera: ember_servers::Camera2d,
+    space: Affine2,
+    rect: ember_core::math::Rect,
+) -> ember_core::math::Rect {
+    let corners = [
+        Vec2::new(rect.x, rect.y),
+        Vec2::new(rect.x + rect.w, rect.y),
+        Vec2::new(rect.x, rect.y + rect.h),
+        Vec2::new(rect.x + rect.w, rect.y + rect.h),
+    ]
+    .map(|p| camera.world_to_screen(space.transform_point2(p)));
+    let (mut lo, mut hi) = (corners[0], corners[0]);
+    for c in &corners[1..] {
+        lo = lo.min(*c);
+        hi = hi.max(*c);
+    }
+    ember_core::math::Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+}
+
+/// Draw `node` the way it blends; nothing is said when it already is so.
+fn set_blend(ctx: &mut DrawContext, node: &dyn Node) {
+    let blend = node.blend();
+    if ctx.render().blend() != blend {
+        ctx.render().set_blend(blend);
+    }
 }
 
 enum DrawKind {

@@ -179,3 +179,31 @@ fn panel_padding_shrinks_the_area_its_children_see() {
     layout(&mut t, &reg, root);
     assert_eq!(rect(&t, &reg, child), Rect::new(10.0, 20.0, 760.0, 540.0));
 }
+
+#[test]
+fn a_clipping_panel_keeps_its_own_height_and_cuts_its_children() {
+    let (mut t, root) = tree();
+    let reg = registry();
+    let list = add(&mut t, root, VBox::new().with_anchors(Anchors::FULL_RECT));
+    let row = add(
+        &mut t,
+        list,
+        Panel::new().clipping().with_min_size(Vec2::new(0.0, 6.0)),
+    );
+    let inside = add(
+        &mut t,
+        row,
+        Swatch::new(
+            ControlBase::new()
+                .with_anchors(Anchors::TOP_WIDE)
+                .with_min_size(Vec2::new(0.0, 28.0)),
+        ),
+    );
+    let next = add(&mut t, list, swatch(10.0, 10.0));
+    layout(&mut t, &reg, root);
+    assert_eq!(rect(&t, &reg, row).h, 6.0, "its children do not grow it");
+    assert_eq!(rect(&t, &reg, inside).h, 28.0, "they keep their own size");
+    assert_eq!(rect(&t, &reg, next).y, 6.0);
+    let panel = reg.cast(t.get(row).unwrap()).unwrap();
+    assert_eq!(panel.clip_children(), Some(rect(&t, &reg, row)));
+}

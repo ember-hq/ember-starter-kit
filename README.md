@@ -4,7 +4,8 @@
 
 A 2D game engine in Rust, with a node tree, typed signals and an editor
 that can make a whole game. Write the behaviour in Luau scripts or in
-Rust. Games run natively (macOS, Linux, Windows) and in the browser.
+Rust. Games run natively (macOS, Linux, Windows) and in the browser, with
+lights, shadows, shaders and gamepads.
 
 This starter kit holds the engine and two games I made with it:
 
@@ -27,6 +28,7 @@ You need Rust (stable, edition 2024: `rustup update`). On Linux, also
 git clone https://github.com/ember-hq/ember-starter-kit
 cd ember-starter-kit
 make start                      # the editor: New Game…, then F5 plays it
+make demo                       # watch the editor make a game by itself (8 min)
 make afterglow                  # play Afterglow
 make edit-afterglow             # open it in the editor, F5 plays it
 cargo run -p moon-gate          # play Moon Gate: arrows or WASD, Z undo, R restart
@@ -34,6 +36,10 @@ make edit                       # open level 1-01 in the editor, F5 plays it
 make web && make web-serve      # the browser build, on http://localhost:8000
 make ci                         # format, clippy, architecture gates, tests
 ```
+
+The editor's start screen also offers two demos under **Watch a demo**:
+the editor plays itself, with a pointer and captions, from a first scene
+(1 minute) to a whole game made from nothing (8 minutes).
 
 `make` alone lists every target. [docs/getting-started.md](docs/getting-started.md)
 walks through making a game in the editor, editing a Moon Gate level and
@@ -161,15 +167,15 @@ macroquad (`make macroquad`).
 |---|---|---|
 | 1 Core | `ember-core` | Math, colour, time, `Object`, `ClassDB`, variants, grids, `.env` config |
 | 1 Core | `ember-macros` | `#[derive(Node)]` with `#[export]` fields |
-| 2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `PhysicsServer`, cameras, mocks |
-| 2 Servers | `ember-input` | The `Input` frame snapshot and action maps (keys, gamepad, mouse, touch, swipes) |
-| 2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The window, drawing and sound, through macroquad |
-| 3 Scene | `ember-scene` | `NodeTree`, signals, groups, `.escene` scenes, the built-in nodes (sprites, cameras, physics bodies, particles…), `SceneLoop` |
+| 2 Servers | `ember-servers` | `RenderingServer`, `AudioServer`, `PhysicsServer`, cameras, mocks; looks, lights and the `.eshader` language |
+| 2 Servers | `ember-input` | The `Input` frame snapshot and action maps (keys, gamepad sticks and triggers, mouse, touch, swipes) |
+| 2 Backend | `ember-render-macroquad`, `ember-audio-macroquad` | The window, drawing, shaders, gamepads and sound, through macroquad |
+| 3 Scene | `ember-scene` | `NodeTree`, signals, groups, `.escene` scenes, the built-in nodes (sprites, cameras, physics bodies, particles, lights…), `SceneLoop`, the profiler |
 | 3 Scene | `ember-ui` | UI nodes: buttons, labels, text fields, containers, scrolling |
-| 3 Scene | `ember-assets` | `AssetServer`: textures, fonts, sounds, scenes, hot reload |
-| 3 Scene | `ember-script` | Luau scripts on nodes: sandboxed, natively and on the web |
+| 3 Scene | `ember-assets` | `AssetServer`: textures, fonts, sounds, scenes, shaders, hot reload; the save kit |
+| 3 Scene | `ember-script` | Luau scripts on nodes: sandboxed, natively and on the web; the console and the editor's Luau API |
 | 4 Main | `ember` | The facade a game depends on: `use ember::prelude::*` |
-| 4 Main | `ember-editor` | The editor: projects, scenes, scripts, sprites, tiles, Play, export |
+| 4 Main | `ember-editor` | The editor: projects, scenes, scripts, sprites, tiles, Play, export; console, profiler, live inspector, shell, demos; commands with no window |
 | 4 Main | `ember-player` | Plays any project folder (`game.eproject`), natively and on the web |
 
 [DESIGN.md](DESIGN.md) explains how it fits together and why.
@@ -178,12 +184,15 @@ design.
 
 ## Status
 
-Ember is at **0.3**, before 1.0: the API changes with each minor version,
-and nothing is on crates.io yet (depend on it by path or `git`). The
-[changelog](CHANGELOG.md) lists what 0.3 changes for a game made with 0.2.
+Ember is at **0.4**, before 1.0: the API changes with each minor version,
+and nothing is on crates.io yet (depend on it by path or `git`). 0.4 only
+adds: a game made with 0.3 runs unchanged. The [changelog](CHANGELOG.md)
+lists what is new.
 
-Known limits: one rendering backend (macroquad), 2D only, and web builds of
-scripted games need the WASI SDK (`make setup-wasi`, macOS and Linux).
+Known limits: one rendering backend (macroquad), 2D only, desktop and the
+web (phones come later), an export builds for the system the editor runs
+on, and web builds of scripted games need the WASI SDK (`make setup-wasi`,
+macOS and Linux).
 
 ## Docs
 
@@ -192,8 +201,11 @@ scripted games need the WASI SDK (`make setup-wasi`, macOS and Linux).
 - [DESIGN.md](DESIGN.md): the engine's design
 - [Scene format](docs/scene-format.md): `game.eproject`, `.escene`, `.etileset`, `.esprites`
 - [The editor](docs/editor.md): every tab, Play, export, shortcuts
-- [Web build](docs/web-build.md): building and shipping a game for the browser
+- [Demos](docs/guides/demos.md): the editor's scripted tours, and how to write one
+- Exporting a game: [for desktop](docs/guides/export-desktop.md) and [for the web](docs/guides/export-web.md), itch.io included
+- [Web build](docs/web-build.md): building and shipping a Rust game for the browser
 - [Design decisions](docs/decisions.md): the ADRs the code comments cite
+- [Architecture of 0.4](docs/architecture-v0.4.md): what this version added, crate by crate
 - [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Licence

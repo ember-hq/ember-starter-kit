@@ -1,7 +1,7 @@
 //! `PackedScene`: a parsed `.escene` file that instantiates into a
 //! `NodeTree` (ADR-025).
 
-use crate::{ClassDbNodes, NodeId, NodeTree, SceneError};
+use crate::{ClassDbNodes, NodeId, NodeTree, ProcessMode, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle};
 use ember_core::{ClassDB, Variant};
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,10 @@ struct NodeEntry {
     /// Optional: files without it load as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     groups: Vec<String>,
+    /// The node's [`ProcessMode`] by name (`"disabled"` pauses it, v0.4);
+    /// empty for `inherit`, the default (ADR-092: only what differs).
+    #[serde(default, skip_serializing_if = "is_empty")]
+    process_mode: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,6 +133,8 @@ pub struct InstanceOrigin {
     pub script: Option<String>,
     /// The values the nested scene set for that script's exports.
     pub script_values: BTreeMap<String, Variant>,
+    /// The process mode the nested scene gave its root.
+    pub process_mode: ProcessMode,
 }
 
 impl InstanceOrigin {
@@ -155,6 +161,7 @@ impl InstanceOrigin {
                 .script(id)
                 .map(|s| s.overrides.clone())
                 .unwrap_or_default(),
+            process_mode: tree.process_mode(id),
         }
     }
 }
@@ -310,6 +317,12 @@ impl PackedScene {
         &self.file.uid
     }
 
+    /// Give the scene another uid: a copy of a scene must not keep the
+    /// original's (see [`SceneError::SharedUid`]).
+    pub fn set_uid(&mut self, uid: impl Into<String>) {
+        self.file.uid = uid.into();
+    }
+
     pub fn root_template_class(&self) -> &str {
         &self.file.nodes[0].class
     }
@@ -331,6 +344,12 @@ impl PackedScene {
                 return Err(SceneError::Parse(format!(
                     "node `{}` needs exactly one of `class` and `instance`",
                     n.name
+                )));
+            }
+            if !n.process_mode.is_empty() && ProcessMode::from_name(&n.process_mode).is_none() {
+                return Err(SceneError::Parse(format!(
+                    "node `{}` has process_mode `{}`: not inherit, pausable, always or disabled",
+                    n.name, n.process_mode
                 )));
             }
             for (k, g) in n.groups.iter().enumerate() {
@@ -402,6 +421,7 @@ impl PackedScene {
         self.build(
             classes,
             None,
+            None,
             tree,
             &mut Vec::new(),
             &mut NodeOrigins::new(),
@@ -432,7 +452,7 @@ impl PackedScene {
         tree: &mut NodeTree,
     ) -> Result<TrackedScene, SceneError> {
         let mut origins = NodeOrigins::new();
-        let root = self.build(classes, source, tree, &mut Vec::new(), &mut origins)?;
+        let root = self.build(classes, source, None, tree, &mut Vec::new(), &mut origins)?;
         let id_of = |rel: &str| {
             if rel == "." {
                 Some(root)
@@ -472,6 +492,7 @@ impl PackedScene {
         self.build(
             classes,
             Some(assets),
+            None,
             tree,
             &mut Vec::new(),
             &mut NodeOrigins::new(),
@@ -491,7 +512,7 @@ impl PackedScene {
         tree: &mut NodeTree,
     ) -> Result<TrackedScene, SceneError> {
         let mut origins = NodeOrigins::new();
-        let mut chain = vec![self.file.uid.clone()];
+        let mut chain = vec![(self.file.uid.clone(), None)];
         let (root, instance) =
             Self::build_instance(path, classes, source, tree, &mut chain, &mut origins)?;
         origins.insert(
@@ -516,11 +537,11 @@ impl PackedScene {
         classes: &ClassDB,
         source: &dyn SceneSource,
         tree: &mut NodeTree,
-        chain: &mut Vec<String>,
+        chain: &mut Chain,
         origins: &mut NodeOrigins,
     ) -> Result<(NodeId, InstanceOrigin), SceneError> {
         let nested = source.load_scene(path)?;
-        let root = nested.build(classes, Some(source), tree, chain, origins)?;
+        let root = nested.build(classes, Some(source), Some(path), tree, chain, origins)?;
         let inside: Vec<NodeId> = tree.descendants(root).collect();
         for id in inside {
             origins.entry(id).or_default().owner = Some(root);
@@ -529,24 +550,45 @@ impl PackedScene {
         Ok((root, instance))
     }
 
+    /// `file`: where this scene was loaded from, when it was (an
+    /// `instance:`), to tell a cycle from two files sharing a uid.
     fn build(
         &self,
         classes: &ClassDB,
         assets: Option<&dyn SceneSource>,
+        file: Option<&str>,
         tree: &mut NodeTree,
-        chain: &mut Vec<String>,
+        chain: &mut Chain,
         origins: &mut NodeOrigins,
     ) -> Result<NodeId, SceneError> {
-        if chain.contains(&self.file.uid) {
-            chain.push(self.file.uid.clone());
-            return Err(SceneError::InstanceCycle(chain.join(" -> ")));
+        if let Some(at) = chain.iter().position(|(uid, _)| *uid == self.file.uid) {
+            let first = chain[at].1.clone();
+            if let (Some(first), Some(file)) = (&first, file)
+                && first != file
+            {
+                // Two files, one uid: a copy, not a cycle.
+                return Err(SceneError::SharedUid {
+                    uid: self.file.uid.clone(),
+                    first: first.clone(),
+                    second: file.to_string(),
+                });
+            }
+            chain.push((self.file.uid.clone(), file.map(str::to_string)));
+            let mut text = chain_text(chain);
+            if first.is_none() || file.is_none() {
+                text.push_str(
+                    " (or one of them is a copy of the other with the same uid: \
+                     give the copy a new uid)",
+                );
+            }
+            return Err(SceneError::InstanceCycle(text));
         }
         for n in &self.file.nodes {
             if n.instance.is_empty() && !classes.is_registered(&n.class) {
                 return Err(SceneError::ClassNotRegistered(n.class.clone()));
             }
         }
-        chain.push(self.file.uid.clone());
+        chain.push((self.file.uid.clone(), file.map(str::to_string)));
         let root_path = self.paths[0].as_str();
         let mut ids: HashMap<&str, NodeId> = HashMap::new();
         let mut result = Ok(());
@@ -584,7 +626,7 @@ impl PackedScene {
         classes: &ClassDB,
         assets: Option<&dyn SceneSource>,
         tree: &mut NodeTree,
-        chain: &mut Vec<String>,
+        chain: &mut Chain,
         ids: &HashMap<&str, NodeId>,
         origins: &mut NodeOrigins,
     ) -> Result<NodeId, SceneError> {
@@ -631,9 +673,10 @@ impl PackedScene {
                     origin.script_keys.insert(key.clone());
                     overrides.insert(key.clone(), value.clone());
                 } else if !set {
-                    eprintln!(
+                    ember_core::log_warn!(
                         "warning: scene `{}`: node `{}` ignores property `{key}`",
-                        self.file.uid, n.name
+                        self.file.uid,
+                        n.name
                     );
                 }
             }
@@ -657,6 +700,10 @@ impl PackedScene {
             // After the nested scene's own groups, for an `instance:`.
             for group in &n.groups {
                 tree.add_to_group(id, group);
+            }
+            // Over the nested scene's own mode, for an `instance:`.
+            if let Some(mode) = ProcessMode::from_name(&n.process_mode) {
+                tree.set_process_mode(id, mode);
             }
             Ok(())
         };
@@ -690,9 +737,12 @@ impl PackedScene {
                 wired = true;
             }
             if !wired {
-                eprintln!(
+                ember_core::log_warn!(
                     "warning: scene `{}`: `{}` has no receiver `{}` for `{}`",
-                    self.file.uid, c.to, c.method, c.signal
+                    self.file.uid,
+                    c.to,
+                    c.method,
+                    c.signal
                 );
             }
         }
@@ -746,6 +796,9 @@ pub struct NodeRecord {
     pub groups: Vec<String>,
     /// The attached script (ADR-068); `None` writes no `script:` key.
     pub script: Option<String>,
+    /// The node's process mode; `None` writes no `process_mode:` key
+    /// (the node inherits, or an instance keeps its scene's).
+    pub process_mode: Option<ProcessMode>,
 }
 
 /// Builds an `.escene` file node by node (ADR-037). Nodes are
@@ -795,6 +848,10 @@ impl SceneWriter {
             visible: node.visible,
             z: node.z,
             groups: node.groups,
+            process_mode: node
+                .process_mode
+                .map(|m| m.name().to_string())
+                .unwrap_or_default(),
         });
     }
 
@@ -811,6 +868,10 @@ impl SceneWriter {
             visible: node.visible,
             z: node.z,
             groups: node.groups,
+            process_mode: node
+                .process_mode
+                .map(|m| m.name().to_string())
+                .unwrap_or_default(),
         });
     }
 
@@ -839,8 +900,8 @@ impl PackedScene {
 
     /// Save the subtree under `root` as a scene (ADR-037): every node's
     /// class (looked up in `classes` by Rust type), name, exported
-    /// properties (`NodeName::property_list`), `visible`, `z` and groups
-    /// (ADR-051). Exported
+    /// properties (`NodeName::property_list`), `visible`, `z`, groups
+    /// (ADR-051) and a process mode other than `inherit`. Exported
     /// properties named `visible` or `z` go to those entry fields only.
     ///
     /// Nodes that came from a nested `instance:` are written inline
@@ -864,8 +925,9 @@ impl PackedScene {
     /// [`Self::instantiate_tracked`]: a node writes the properties its
     /// file wrote (as written, while unchanged), any other it holds at a
     /// value other than its class default, and its unknown properties.
-    /// A node without an origin writes every exported property, as
-    /// [`Self::from_tree`] does. Opening a scene and
+    /// A node without an origin (added since) writes the properties it
+    /// holds at a value other than its class default (ADR-092), unlike
+    /// [`Self::from_tree`], which writes them all. Opening a scene and
     /// resaving it unchanged gives back the same `to_ron` text.
     ///
     /// Instances stay instances (ADR-060): a node whose origin is an
@@ -963,14 +1025,21 @@ impl PackedScene {
             .iter()
             .filter(|&&k| k != "visible" && k != "z")
             .filter_map(|&k| Some((k, node.get_property(k)?)));
+        let default = origins.and_then(|_| classes.instantiate_node(class));
+        let is_default = |k: &str, v: &Variant| {
+            default.as_ref().and_then(|d| d.get_property(k)).as_ref() == Some(v)
+        };
         let mut properties: BTreeMap<String, Variant> = match origins.and_then(|o| o.get(&id)) {
-            None => exported.map(|(k, v)| (k.to_string(), v)).collect(),
+            // `from_tree` writes every exported property (ADR-037).
+            None if origins.is_none() => exported.map(|(k, v)| (k.to_string(), v)).collect(),
+            // Added since the scene was opened: only what differs from a
+            // fresh node of its class, as a node from the file (ADR-092).
+            None => exported
+                .filter(|(k, v)| !is_default(k, v))
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
             Some(o) => {
                 let origin = Some(o);
-                let default = classes.instantiate_node(class);
-                let is_default = |k: &str, v: &Variant| {
-                    default.as_ref().and_then(|d| d.get_property(k)).as_ref() == Some(v)
-                };
                 let mut props = BTreeMap::new();
                 for (k, v) in exported {
                     let as_written = origin.and_then(|o| {
@@ -1044,6 +1113,7 @@ impl PackedScene {
             z,
             groups: tree.groups_of(id).to_vec(),
             script: script.map(|s| s.path.clone()),
+            process_mode: Some(tree.process_mode(id)).filter(|m| *m != ProcessMode::Inherit),
         });
         // Paths of this node's children, relative to the root.
         let here = match parent {
@@ -1131,8 +1201,25 @@ impl PackedScene {
                 z,
                 groups,
                 script,
+                process_mode: Some(tree.process_mode(id)).filter(|m| *m != instance.process_mode),
             },
             &instance.path,
         );
     }
+}
+
+/// The scenes being built, outermost first: each one's uid and, for an
+/// `instance:`, the file it came from.
+type Chain = Vec<(String, Option<String>)>;
+
+/// `a (a.escene) -> b (b.escene) -> a`, for a cycle error.
+fn chain_text(chain: &Chain) -> String {
+    chain
+        .iter()
+        .map(|(uid, file)| match file {
+            Some(file) => format!("{uid} ({file})"),
+            None => uid.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(" -> ")
 }

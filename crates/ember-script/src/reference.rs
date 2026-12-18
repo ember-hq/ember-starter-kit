@@ -24,6 +24,8 @@ pub enum Scope {
     Table(&'static str),
     /// A method of a node handle (`h:get_node`).
     Node,
+    /// A method of one built-in class (`timer:start`, v0.4 Q2).
+    Class(&'static str),
 }
 
 /// One documented function.
@@ -68,6 +70,20 @@ const fn node(name: &'static str, signature: &'static str, doc: &'static str) ->
     }
 }
 
+const fn class(
+    of: &'static str,
+    name: &'static str,
+    signature: &'static str,
+    doc: &'static str,
+) -> Entry {
+    Entry {
+        scope: Scope::Class(of),
+        name,
+        signature,
+        doc,
+    }
+}
+
 /// The engine tables, in the order the page lists them.
 pub const TABLES: &[(&str, &str)] = &[
     (
@@ -76,10 +92,34 @@ pub const TABLES: &[(&str, &str)] = &[
     ),
     ("tree", "The scene tree: finding, spawning, scenes, pause."),
     ("audio", "Sounds."),
+    (
+        "physics",
+        "Asking what is there. World points; bodies are where the last physics step left them.",
+    ),
     ("time", "The tree's clock."),
+    (
+        "perf",
+        "The profiler (v0.4 D3): where the last frame's time went, in milliseconds. Reading it turns it on; the editor's Profiler tab shows the same.",
+    ),
+    (
+        "window",
+        "The game's window: windowed or fullscreen (ADR-093).",
+    ),
+    (
+        "clipboard",
+        "The system clipboard. What the player pastes is `input.pasted()`.",
+    ),
+    (
+        "files",
+        "Text files: a save written to the player's Downloads folder (a download on the web), and files the player drops on the window or picks on the web.",
+    ),
     (
         "storage",
         "The game's saves: `localStorage` on the web, a file per key natively (ADR-080). Works outside callbacks too.",
+    ),
+    (
+        "saves",
+        "The save kit on the same store (ADR-094): each save checked, with rolling backups, a version and steps from older ones, and a save code to copy or keep as a file. Works outside callbacks too.",
     ),
 ];
 
@@ -132,7 +172,7 @@ pub const ENTRIES: &[Entry] = &[
         "input",
         "axis",
         "input.axis(negative, positive) → number",
-        "-1 to 1 from two actions.",
+        "-1 to 1 from two actions: anything in between from a stick.",
     ),
     table(
         "input",
@@ -151,6 +191,42 @@ pub const ENTRIES: &[Entry] = &[
         "pointer_world",
         "input.pointer_world() → vector",
         "The pointer in world units, through the camera.",
+    ),
+    table(
+        "input",
+        "touches",
+        "input.touches() → {{ id, position, phase }}",
+        "Every finger on the screen, oldest first. `phase` is `started`, `moved`, `held`, `ended` or `cancelled`. Empty for a mouse.",
+    ),
+    table(
+        "input",
+        "pasted",
+        "input.pasted() → string?",
+        "The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own.",
+    ),
+    table(
+        "input",
+        "strength",
+        "input.strength(action) → number",
+        "How strongly an action is held, 0 to 1: 1 from a key or a button, how far a bound stick is pushed past the map's dead zone.",
+    ),
+    table(
+        "input",
+        "stick",
+        "input.stick(side) → vector",
+        "The `\"left\"` or `\"right\"` stick, each part -1 to 1, `y` down like the screen, with no dead zone. With several pads, the one pushed furthest.",
+    ),
+    table(
+        "input",
+        "trigger",
+        "input.trigger(side) → number",
+        "How far the `\"left\"` or `\"right\"` trigger is pulled, 0 to 1.",
+    ),
+    table(
+        "input",
+        "gamepads",
+        "input.gamepads() → {string}",
+        "The names of the pads plugged in, oldest first; empty without one. Every pad drives the same actions. In a browser a pad shows once one of its buttons is pressed.",
     ),
     table(
         "tree",
@@ -207,10 +283,46 @@ pub const ENTRIES: &[Entry] = &[
         "The time scale (1 by default).",
     ),
     table(
+        "tree",
+        "view_size",
+        "tree.view_size() → vector",
+        "The size of the screen in screen units, the ones of `input.pointer()` and of a `CanvasLayer`: what a HUD needs to stay at the bottom of a taller window.",
+    ),
+    table(
+        "tree",
+        "set_shadows",
+        "tree.set_shadows(on)",
+        "Turns every light's shadows off (`false`) or back on, through scene changes: for a game's settings or a slow machine. A `Light2D` casts them only if its own `shadows` are on.",
+    ),
+    table(
+        "tree",
+        "shadows",
+        "tree.shadows() → bool",
+        "Whether lights may cast shadows (`true` unless turned off).",
+    ),
+    table(
         "audio",
         "play",
         "audio.play(clip, volume?, pitch?)",
         "Plays a sound file once. Clips load on first use and stay loaded.",
+    ),
+    table(
+        "audio",
+        "set_master_volume",
+        "audio.set_master_volume(volume)",
+        "The volume of every sound and music, 0 to 1.",
+    ),
+    table(
+        "audio",
+        "master_volume",
+        "audio.master_volume() → number",
+        "The volume of every sound and music (1 by default).",
+    ),
+    table(
+        "physics",
+        "ray",
+        "physics.ray(from, to, mask?) → hit?",
+        "The first body on the line, or `nil`: `hit.node`, `hit.point`, `hit.normal` (the side it hit, pointing back) and `hit.distance`. `mask` is the collision layers to meet (all by default).",
     ),
     table(
         "time",
@@ -229,6 +341,126 @@ pub const ENTRIES: &[Entry] = &[
         "frame",
         "time.frame() → integer",
         "Frames since the tree started.",
+    ),
+    table(
+        "perf",
+        "frame",
+        "perf.frame() → table",
+        "The last frame: `total`, `scripts`, `physics`, `process`, `ui` and `draw` in milliseconds (the CPU's), `fps`, `draw_calls` (requests to the renderer) and `nodes`. Zeros until a frame has been timed.",
+    ),
+    table(
+        "perf",
+        "scripts",
+        "perf.scripts(n?) → { {path, ms, calls} }",
+        "The scripts that ran in the last frame, slowest first (the first `n`). A handler a script ran counts for its own script.",
+    ),
+    table(
+        "perf",
+        "slowest",
+        "perf.slowest() → {path, ms, calls}?",
+        "The last frame's slowest script, or `nil`.",
+    ),
+    table(
+        "perf",
+        "stop",
+        "perf.stop()",
+        "Turn the profiler off again (reading turns it on).",
+    ),
+    table(
+        "perf",
+        "clock",
+        "perf.clock() → number?",
+        "Seconds from a fixed start, to time a piece of code: `local t = perf.clock()`… `perf.clock() - t`. `nil` on the web before the window opened.",
+    ),
+    table(
+        "window",
+        "set_fullscreen",
+        "window.set_fullscreen(on)",
+        "Fullscreen (`true`) or a window, after this frame. On the web, after the player's next click or key if the page may not yet. The editor's Play stays in its window.",
+    ),
+    table(
+        "window",
+        "is_fullscreen",
+        "window.is_fullscreen() → boolean",
+        "Whether the game fills the screen. On the web, Escape leaves fullscreen and this sees it.",
+    ),
+    table(
+        "clipboard",
+        "copy",
+        "clipboard.copy(text)",
+        "Puts `text` on the system clipboard after this frame: a save code to paste elsewhere. On the web, after the player's next click or key if the page may not yet.",
+    ),
+    table(
+        "files",
+        "export",
+        "files.export(name, text)",
+        "Saves `text` as a file after this frame: in the player's Downloads folder (never over a file: `save (2).txt`), or as a download on the web. Only a file name, no folder.",
+    ),
+    table(
+        "files",
+        "exported",
+        "files.exported() → path?, error?",
+        "On the frame after `files.export`: where the file went (its path, or its name on the web), or why it failed. `nil, nil` on other frames.",
+    ),
+    table(
+        "files",
+        "pick",
+        "files.pick(accept?) → boolean",
+        "Opens the browser's file picker (`accept`, e.g. `\".txt\"`) and answers `true`; the file comes in through `files.opened()`. Answers `false` on the desktop, where there is no picker: ask the player to drop the file on the window.",
+    ),
+    table(
+        "files",
+        "opened",
+        "files.opened() → {{ name, text }}",
+        "The text files the player dropped on the window or picked this frame, oldest first. Files over 4 MB or not text are left out.",
+    ),
+    table(
+        "saves",
+        "setup",
+        "saves.setup({ version, backups, every, migrate })",
+        "Once, before the first save: the data's `version` (1), how many `backups` each slot keeps (3, at most 9), how many writes from one backup to the next (`every`, 1; the first write of a session always makes one), and `migrate`, the function that makes each version from the one before: `{ [2] = function(d) d.wings = {} end }`.",
+    ),
+    table(
+        "saves",
+        "write",
+        "saves.write(slot, data) → bool",
+        "Writes `data` (what `storage` carries) to `slot` (1 to 56 letters, digits, `-` or `_`), sealed with a checksum and the version. The save before it rolls back as backup 1 when one is due. `false` when the write failed.",
+    ),
+    table(
+        "saves",
+        "read",
+        "saves.read(slot) → data?, damaged",
+        "The newest save of `slot` that is whole, brought up to the version through `migrate`; else its first whole backup, and `damaged` is `true` (the damaged one is kept as `<slot>.bad`). `nil, false` when there is none. A save made by a newer build is not read, and stays as a backup.",
+    ),
+    table(
+        "saves",
+        "backup",
+        "saves.backup(slot, n) → data?",
+        "Backup `n` of `slot` (1 is the newest), brought up to the version: to show its play time or level before restoring it.",
+    ),
+    table(
+        "saves",
+        "restore",
+        "saves.restore(slot, n) → bool",
+        "Puts backup `n` back in `slot`. What was in the slot becomes backup 1, so nothing is lost.",
+    ),
+    table(
+        "saves",
+        "erase",
+        "saves.erase(slot) → bool",
+        "Removes the slot, its backups and its damaged copy: a \"delete this save\" button.",
+    ),
+    table(
+        "saves",
+        "code",
+        "saves.code(slot) → string?",
+        "The save of `slot` as one line (`EMBER1.…`), to copy (`clipboard.copy`) or keep as a file (`files.export`).",
+    ),
+    table(
+        "saves",
+        "import",
+        "saves.import(slot, code) → bool, error?",
+        "Writes a save code (pasted, or a file's text) into `slot`; spaces and line breaks in it do not matter. The save it replaces becomes backup 1. `false` and why when it is damaged, another game's, or from a newer build.",
     ),
     table(
         "storage",
@@ -287,7 +519,12 @@ pub const ENTRIES: &[Entry] = &[
     node(
         "set_process_mode",
         "h:set_process_mode(mode)",
-        "`\"inherit\"` (the default), `\"pausable\"` or `\"always\"`: whether the node runs while the tree is paused. Children inherit it.",
+        "`\"inherit\"` (the default), `\"pausable\"` or `\"always\"`: whether the node runs while the tree is paused. `\"disabled\"` stops it and everything under it, paused tree or not (the editor's pause toggle). Children inherit it.",
+    ),
+    node(
+        "process_mode",
+        "h:process_mode() → string",
+        "The node's own mode: `\"inherit\"`, `\"pausable\"`, `\"always\"` or `\"disabled\"`. Saved in the scene.",
     ),
     node(
         "move_and_slide",
@@ -309,6 +546,159 @@ pub const ENTRIES: &[Entry] = &[
         "h:is_on_ceiling() → bool",
         "A `KinematicBody2D` touched a ceiling in its last `move_and_slide`.",
     ),
+    node(
+        "node_name",
+        "h:node_name() → string",
+        "The node's name in the scene.",
+    ),
+    node(
+        "parent",
+        "h:parent() → node?",
+        "The node above, or `nil` for the root.",
+    ),
+    node(
+        "children",
+        "h:children() → {node}",
+        "The nodes right under it, in order.",
+    ),
+    node(
+        "global_position",
+        "h:global_position() → vector",
+        "Where the node is in the world, its parents' places counted.",
+    ),
+    node(
+        "groups",
+        "h:groups() → {string}",
+        "The groups the node is in.",
+    ),
+    node(
+        "is_in_group",
+        "h:is_in_group(name) → bool",
+        "Whether the node is in the group.",
+    ),
+    node(
+        "add_to_group",
+        "h:add_to_group(name) → bool",
+        "Puts the node in a group. `false` if it was in it already.",
+    ),
+    node(
+        "remove_from_group",
+        "h:remove_from_group(name) → bool",
+        "Takes the node out of a group. `false` if it was not in it.",
+    ),
+    node(
+        "material_param",
+        "h:material_param(name) → value",
+        "A node that draws (`Sprite`, `Shape2D`, `ScreenEffect`, …): its material's parameter, as set or the shader's default.",
+    ),
+    node(
+        "set_material_param",
+        "h:set_material_param(name, value)",
+        "Sets its material's parameter (`sprite:set_material_param(\"progress\", 0.5)`); `nil` puts back the shader's default. An error for a name or a kind the shader does not have.",
+    ),
+    class(
+        "Timer",
+        "start",
+        "timer:start(seconds?)",
+        "Counts down from the start: `seconds` (kept as its `wait_time`), or its `wait_time`.",
+    ),
+    class("Timer", "stop", "timer:stop()", "Stops it; no `timeout`."),
+    class(
+        "Timer",
+        "time_left",
+        "timer:time_left() → number",
+        "Seconds to the next `timeout`; 0 when stopped.",
+    ),
+    class(
+        "Tween",
+        "play",
+        "tween:play()",
+        "Plays it from the start. A `from` left empty starts where the property is now. Its `property` may name a material's parameter: `tween.property = \"material_params/progress\"`.",
+    ),
+    class(
+        "Tween",
+        "stop",
+        "tween:stop()",
+        "Stops it where it is; no `tween_finished`.",
+    ),
+    class(
+        "Tween",
+        "is_playing",
+        "tween:is_playing() → bool",
+        "Whether it is moving (or about to).",
+    ),
+    class(
+        "AnimatedSprite",
+        "play",
+        "sprite:play(clip?)",
+        "Plays a clip: another one from its start, the one playing goes on undisturbed. An error for a clip it does not have.",
+    ),
+    class(
+        "AnimatedSprite",
+        "restart",
+        "sprite:restart()",
+        "Plays the clip again from its first frame.",
+    ),
+    class(
+        "AnimatedSprite",
+        "stop",
+        "sprite:stop()",
+        "Stops on the clip's first frame.",
+    ),
+    class(
+        "AnimatedSprite",
+        "is_playing",
+        "sprite:is_playing() → bool",
+        "Whether the clip is moving.",
+    ),
+    class(
+        "AnimatedSprite",
+        "is_finished",
+        "sprite:is_finished() → bool",
+        "Whether a clip that does not loop has reached its end.",
+    ),
+    class(
+        "Particles2D",
+        "restart",
+        "particles:restart()",
+        "Clears the particles and emits again: how a `one_shot` fires once more.",
+    ),
+    class(
+        "AudioPlayer",
+        "play",
+        "sound:play()",
+        "Plays its clip from the start, over any playing.",
+    ),
+    class(
+        "AudioPlayer",
+        "stop",
+        "sound:stop()",
+        "Stops the last one played.",
+    ),
+    class(
+        "MusicPlayer",
+        "play",
+        "music:play()",
+        "Starts it, over `fade_in`. Its `volume` may change while it plays.",
+    ),
+    class(
+        "MusicPlayer",
+        "stop",
+        "music:stop()",
+        "Stops it, over `fade_out`.",
+    ),
+    class(
+        "MusicPlayer",
+        "is_playing",
+        "music:is_playing() → bool",
+        "Whether it plays, or is waiting for its clip.",
+    ),
+    class(
+        "Camera2D",
+        "shake",
+        "camera:shake(intensity, seconds)",
+        "Shakes the view by up to `intensity` world units, fading out. A stronger shake goes on.",
+    ),
 ];
 
 /// The engine signals a script connects to by name (`h:connect(source,
@@ -327,6 +717,11 @@ pub const SIGNALS: &[(&str, &str, &str)] = &[
     ("text_changed", "TextInput", "the text"),
     ("text_submitted", "TextInput", "the text (Enter)"),
     ("value_changed", "ProgressBar", "the value"),
+    (
+        "option_picked",
+        "OptionButton",
+        "the choice's index (from 0) and its name",
+    ),
 ];
 
 /// The functions of `scope`, in [`ENTRIES`] order.
@@ -355,13 +750,25 @@ function physics_process(self, dt) end      -- every fixed step (1/60 s)
 function jump(self, height) end             -- your own: self:jump(3), other:call(\"jump\", 3)
 ```
 
+In an `export` table written over several lines, a `--` comment after a
+field, or on the lines just above it, says what the field does: the
+inspector shows it when the pointer rests on the field.
+
+```lua
+export = {
+    -- How fast it runs, in pixels a second.
+    speed = 120,
+    lives = 3,  -- lost on a hit; at 0 the game ends
+}
+```
+
 An error stops that node's script (the node goes on without it) and is
 reported once as `path:line: message`. While playing in the editor, saving
 the fixed script reloads it: nodes keep their fields, a stopped script
 starts again from `ready`.
 
 Engine tables and node methods work only inside a callback; `vec2`, `float`,
-`int`, `print`, `require` and `storage` work anywhere.
+`int`, `print`, `require`, `storage` and `saves` work anywhere.
 ";
 
 const HANDLES: &str = "\
@@ -400,11 +807,36 @@ pub fn markdown(classes: &ClassDB) -> String {
     for e in entries(Scope::Node) {
         row(&mut out, e);
     }
+    out.push_str("\n## Methods of one class\n\nOn a node of that class only. A script's own field or function of the same name comes first.\n\n| Class | Method | |\n|---|---|---|\n");
+    for e in ENTRIES {
+        if let Scope::Class(of) = e.scope {
+            let _ = writeln!(out, "| {of} | `{}` | {} |", e.signature, e.doc);
+        }
+    }
     out.push_str("\n## Engine signals\n\nConnect a script function to them by name: `self:connect(\"Start\", \"clicked\", \"on_start\")`.\n\n| Signal | Emitted by | The handler gets (after `self`) |\n|---|---|---|\n");
     for (name, class, args) in SIGNALS {
         let _ = writeln!(out, "| `{name}` | {class} | {args} |");
     }
-    out.push_str("\n## Built-in node properties\n\nWhat `h.name` reads and writes on each built-in class, with its kind and default. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.\n");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = write!(
+            out,
+            "\n## `editor` (editor scripts only)\n\n{}\n\n| Call | |\n|---|---|\n",
+            crate::editor::ABOUT
+        );
+        for (_, signature, doc) in crate::editor::ENTRIES {
+            let _ = writeln!(out, "| `{signature}` | {doc} |");
+        }
+    }
+    let _ = write!(
+        out,
+        "\n## The console\n\n{}\n\n| Call | |\n|---|---|\n",
+        crate::console::ABOUT
+    );
+    for (_, signature, doc) in crate::console::HELPERS {
+        let _ = writeln!(out, "| `{signature}` | {doc} |");
+    }
+    out.push_str("\n## Built-in node properties\n\nWhat `h.name` reads and writes on each built-in class, with its kind, its default and what it does. UI controls (`Label`, `Button`, `Panel`, …) lay out and take input only under a `UiRoot`, placed by `anchors` and `offset`; put the `UiRoot` under a `CanvasLayer` for a HUD the camera does not move. `nil` leaves a colour or size to the theme.\n");
     let mut names = classes.names();
     names.sort_unstable();
     for class in names {
@@ -417,7 +849,7 @@ pub fn markdown(classes: &ClassDB) -> String {
         }
         let _ = write!(
             out,
-            "\n### {class}\n\n| Property | Kind | Default |\n|---|---|---|\n"
+            "\n### {class}\n\n| Property | Kind | Default | What it does |\n|---|---|---|---|\n"
         );
         for p in props {
             let (kind, default) = match node.get_property(p) {
@@ -425,14 +857,15 @@ pub fn markdown(classes: &ClassDB) -> String {
                 None => ("—", String::new()),
             };
             let default = default.replace('|', "\\|");
-            let _ = writeln!(out, "| `{p}` | {kind} | `{default}` |");
+            let doc = node.property_doc(p).replace('|', "\\|");
+            let _ = writeln!(out, "| `{p}` | {kind} | `{default}` | {doc} |");
         }
     }
     out
 }
 
 /// A property's kind as a script sees it.
-fn kind(v: &Variant) -> &'static str {
+pub fn kind(v: &Variant) -> &'static str {
     match v {
         Variant::Nil => "nil",
         Variant::Bool(_) => "bool",
@@ -457,7 +890,7 @@ fn number(x: f64) -> String {
 }
 
 /// A value as a script writes it.
-fn literal(v: &Variant) -> String {
+pub fn literal(v: &Variant) -> String {
     match v {
         Variant::Nil => "nil".into(),
         Variant::Bool(b) => b.to_string(),

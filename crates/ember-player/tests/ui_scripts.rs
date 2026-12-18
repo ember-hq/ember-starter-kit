@@ -103,3 +103,76 @@ fn a_script_drives_controls_loaded_from_a_scene() {
     );
     let _ = std::fs::remove_dir_all(&project);
 }
+
+const OPTIONS_SCENE: &str = r#"(
+    format: 1,
+    uid: "uid://ui_test_options",
+    nodes: [
+        (name: "Main", class: "Node2D", script: "scripts/main.luau"),
+        (name: "Ui", class: "UiRoot", parent: "."),
+        (name: "Column", class: "VBox", parent: "Ui", properties: { "offset": Vec2(20.0, 20.0) }),
+        (name: "Said", class: "Label", parent: "Ui/Column", properties: { "text": String("Medium") }),
+        (name: "Level", class: "OptionButton", parent: "Ui/Column", properties: {
+            "options": Array([String("Easy"), String("Medium"), String("Hard")]),
+            "selected": Int(1),
+            "min_size": Vec2(160.0, 32.0),
+        }),
+    ],
+)
+"#;
+
+const OPTIONS_SCRIPT: &str = r#"
+function ready(self)
+  self:connect("Ui/Column/Level", "option_picked", "on_level")
+end
+
+function on_level(self, index, name)
+  self:get_node("Ui/Column/Said").text = name .. " " .. index
+end
+"#;
+
+#[test]
+fn a_scene_s_option_button_opens_its_list_and_a_script_hears_the_pick() {
+    let project = std::env::temp_dir().join(format!("ember-player-options-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    write(&project, "game.eproject", PROJECT);
+    write(&project, "scenes/main.escene", OPTIONS_SCENE);
+    write(&project, "scripts/main.luau", OPTIONS_SCRIPT);
+
+    let (p, assets) = ProjectRun::new(&project).load().expect("the project loads");
+    let mut game = p.playing(MockRenderer::new(), MockAudio::new(), assets);
+    assert!(game.init());
+    game.draw();
+    game.process(1.0 / 60.0);
+    let root = game.tree.root().unwrap();
+    let field = game.tree.find(root, "Ui/Column/Level").unwrap();
+    let ui = game.tree.find(root, "Ui").unwrap();
+    let said = game.tree.find(root, "Ui/Column/Said").unwrap();
+    let o = game.tree.get_as::<ember::ui::OptionButton>(field).unwrap();
+    assert_eq!(o.selected_text(), Some("Medium"));
+    let click = |game: &mut ember::scene::SceneLoop<MockRenderer, MockAudio>, at: Vec2| {
+        for (pressed, released) in [(true, false), (false, true), (false, false)] {
+            game.set_input(Input {
+                mouse_pos: at,
+                mouse_left_pressed: pressed,
+                mouse_left_down: pressed,
+                mouse_left_released: released,
+                ..Input::default()
+            });
+            game.process(1.0 / 60.0);
+        }
+    };
+    let at = ember::ui::Control::rect(o).center();
+    click(&mut game, at);
+    let list = game.tree.get_as::<ember::ui::UiRoot>(ui).unwrap();
+    let hard = list.option_list().expect("its list opens").row(2).unwrap();
+    let at =
+        ember::ui::Control::rect(game.tree.get_as::<ember::ui::Button>(hard).unwrap()).center();
+    click(&mut game, at);
+    assert_eq!(game.tree.take_script_errors(), Vec::<String>::new());
+    let label = game.tree.get_as::<ember::ui::Label>(said).unwrap();
+    assert_eq!(label.text, "Hard 2");
+    let o = game.tree.get_as::<ember::ui::OptionButton>(field).unwrap();
+    assert_eq!(o.selected(), Some(2));
+    let _ = std::fs::remove_dir_all(&project);
+}

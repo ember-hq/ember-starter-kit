@@ -10,6 +10,7 @@
 // would re-run them on every call into the module, and Luau hangs.
 //
 // Load it AFTER mq_js_bundle.js and BEFORE `load("<game>.wasm")`.
+// Its `version` must equal `ember_wasi_shim_crate_version` (src/wasi_alloc.rs).
 // Memory goes through the bundle's `wasm_memory`; a fresh view is taken on
 // every call because growing the memory detaches old ArrayBuffers.
 
@@ -81,6 +82,14 @@
     miniquad_add_plugin({
         register_plugin: (importObject) => {
             importObject.wasi_snapshot_preview1 = wasi;
+            // miniquad looks for every import in `env` alone and warns
+            // "No fd_write function in gl.js" for each WASI one: the same
+            // functions there keep the console clean.
+            Object.keys(wasi).forEach((name) => {
+                if (!(name in importObject.env)) {
+                    importObject.env[name] = wasi[name];
+                }
+            });
         },
         on_init: () => {
             if (wasm_exports.__wasm_call_ctors) {

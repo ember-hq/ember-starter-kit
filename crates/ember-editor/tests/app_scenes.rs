@@ -10,7 +10,8 @@ use ember_assets::AssetServer;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
-    DockTab, EditorApp, EditorLayout, Outline, Toolbar, build_tree, panel, preview_camera,
+    Alert, DockTab, EditorApp, EditorLayout, Outline, Toolbar, UnsavedAlert, build_tree, panel,
+    preview_camera,
 };
 use ember_editor::{Document, default_scene_root, list_scenes};
 use ember_input::{Input, InputSink, Key};
@@ -132,37 +133,66 @@ fn click_button(e: &mut Editor, id: NodeId) {
     idle(e);
 }
 
-/// Select `scene` in the Project tab, then click its Open (or Place).
+/// Select `scene` in the Project tab, then click its card's Open (or
+/// Place in scene).
 fn pick(e: &mut Editor, scene: &str, place: bool) {
     let open = toolbar(e).open;
     click_button(e, open);
     assert_eq!(outline(e).tab, DockTab::Project);
     let row = row(e, scene);
-    click_button(e, row);
+    let r = e.tree.get_as::<Panel>(row).unwrap().rect();
+    click_at(e, Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0));
+    idle(e);
     let p = outline(e).project;
     assert_eq!(p.selected.as_deref(), Some(scene));
-    click_button(e, if place { p.place } else { p.open });
+    // The open scene's card leads with Play this scene; another's with
+    // Open, then Place in scene.
+    let (primary, secondary) = (p.card.primary, p.card.secondary);
+    let text = |e: &Editor, id| e.tree.get_as::<Button>(id).unwrap().text.clone();
+    let button = if place {
+        [primary, secondary]
+            .into_iter()
+            .find(|&b| text(e, b) == "Place in scene")
+            .unwrap()
+    } else {
+        assert_eq!(text(e, primary), "Open");
+        primary
+    };
+    click_button(e, button);
 }
 
 /// The Project tab's row for `rel`.
 fn row(e: &Editor, rel: &str) -> NodeId {
-    let p = outline(e).project;
-    p.rows.iter().find(|(_, f)| f.rel == rel).unwrap().0
+    outline(e).project.row(rel).unwrap()
 }
 
 /// The Project tab's scene rows, in order.
 fn scene_rows(e: &Editor) -> Vec<String> {
     outline(e)
         .project
-        .rows
-        .iter()
-        .filter(|(_, f)| f.rel.ends_with(".escene"))
-        .map(|(_, f)| f.rel.clone())
+        .rels()
+        .into_iter()
+        .filter(|rel| rel.ends_with(".escene"))
         .collect()
 }
 
 fn dialog_open(e: &Editor) -> bool {
-    toolbar(e).popup_open(&e.tree)
+    alert(e).is_open(&e.tree)
+}
+
+fn alert(e: &Editor) -> Alert {
+    panel::<UnsavedAlert>(&e.tree).unwrap().alert.clone()
+}
+
+/// The alert's message, its lines joined.
+fn alert_message(e: &Editor) -> String {
+    let a = alert(e);
+    a.lines
+        .iter()
+        .map(|&l| e.tree.get_as::<Label>(l).unwrap().text.clone())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn opened(e: &Editor) -> Option<String> {
@@ -199,8 +229,10 @@ fn the_picker_lists_the_scenes() {
     // The dock's Project tab lists the folder, the open scene marked.
     let o = outline(&e);
     assert_eq!(scene_rows(&e), expected);
-    let marked =
-        |e: &Editor, rel: &str| e.tree.get_as::<Button>(row(e, rel)).unwrap().hint == "● open";
+    let marked = |e: &Editor, rel: &str| {
+        let p = outline(e).project;
+        p.row_texts(&e.tree, rel).iter().any(|t| t == "open")
+    };
     assert!(marked(&e, expected[0]) && !marked(&e, expected[1]));
     // Ctrl+O and the toolbar's Open show it.
     assert_eq!(o.tab, DockTab::Scene);
@@ -229,17 +261,15 @@ fn a_dirty_switch_prompts() {
     pick(&mut e, "pieces/crate.escene", false);
     assert!(dialog_open(&e), "asks first");
     assert_eq!(opened(&e).as_deref(), Some("levels/yard.escene"));
-    let save_label = |e: &Editor| {
-        e.tree
-            .get_as::<Button>(toolbar(e).save_quit)
-            .unwrap()
-            .text
-            .clone()
-    };
-    assert_eq!(save_label(&e), "Save and open");
+    let title = |e: &Editor| e.tree.get_as::<Label>(alert(e).title).unwrap().text.clone();
+    assert_eq!(title(&e), "Save the changes to yard.escene?");
+    assert_eq!(
+        alert_message(&e),
+        "You are opening crate.escene. Without saving, your change is lost."
+    );
 
     // Cancel: nothing changes.
-    let b = toolbar(&e).cancel_quit;
+    let b = alert(&e).cancel;
     click_button(&mut e, b);
     assert!(!dialog_open(&e));
     assert!(app(&e).doc.is_dirty());
@@ -247,7 +277,7 @@ fn a_dirty_switch_prompts() {
 
     // Don't save: the other scene opens, the file is as it was.
     pick(&mut e, "pieces/crate.escene", false);
-    let b = toolbar(&e).discard_quit;
+    let b = alert(&e).danger;
     click_button(&mut e, b);
     assert!(!dialog_open(&e));
     assert_eq!(opened(&e).as_deref(), Some("pieces/crate.escene"));
@@ -263,17 +293,18 @@ fn a_dirty_switch_prompts() {
     assert_eq!(opened(&e).as_deref(), Some("levels/yard.escene"));
     dirty(&mut e);
     pick(&mut e, "pieces/crate.escene", false);
-    let b = toolbar(&e).save_quit;
+    let b = alert(&e).primary;
     click_button(&mut e, b);
     assert_eq!(opened(&e).as_deref(), Some("pieces/crate.escene"));
     let saved = std::fs::read_to_string(dir.join("levels/yard.escene")).unwrap();
     assert!(saved.contains("name: \"Floor\""), "{saved}");
 
-    // Quitting afterwards asks about quitting again.
+    // Quitting afterwards (Cmd+Q) asks about quitting again.
     dirty_crate(&mut e);
-    assert!(press(&mut e, &[Key::Escape]));
+    assert!(press(&mut e, &[Key::LeftSuper, Key::Q]));
     assert!(dialog_open(&e));
-    assert_eq!(save_label(&e), "Save and quit");
+    assert_eq!(title(&e), "Save the changes to crate.escene?");
+    assert!(alert_message(&e).starts_with("You are quitting the editor."));
 }
 
 fn dirty_crate(e: &mut Editor) {
@@ -338,20 +369,26 @@ fn a_click_places_an_instance_snapped_to_the_cell() {
 }
 
 #[test]
-fn escape_cancels_placing_before_it_means_quit() {
+fn escape_cancels_placing_and_never_quits() {
     let (mut e, _) = editor();
     pick(&mut e, "pieces/crate.escene", true);
     assert!(app(&e).placing.is_some());
     assert!(press(&mut e, &[Key::Escape]), "still running");
     assert_eq!(app(&e).placing, None);
     assert!(!app(&e).doc.can_undo());
-    // Clicking a node inside an instance selects the instance root.
+    // Clicking a node inside an instance selects the instance root
+    // (by its lower-right corner: the tool strip floats over the view's
+    // top-left one).
     let crate_ = app(&e).doc.find("Crate").unwrap();
-    click_at(&mut e, cell(1, 1));
+    let corner = Vec2::new(2.0 * CELL - 1.0, 2.0 * CELL - 1.0);
+    click_at(
+        &mut e,
+        preview_camera(None, &EditorLayout::default()).world_to_screen(corner),
+    );
     idle(&mut e);
     assert_eq!(app(&e).selected, Some(crate_));
-    // Then Escape quits (nothing to save).
-    assert!(!press(&mut e, &[Key::Escape]));
+    // Escape never quits.
+    assert!(press(&mut e, &[Key::Escape]));
 }
 
 #[test]
@@ -367,7 +404,9 @@ fn locked_rows_are_greyed_in_the_outline() {
     };
     assert!(button(lid).is_disabled());
     assert!(!button(crate_).is_disabled());
-    assert_eq!(button(crate_).hint, "crate.escene");
+    // Its scene file is the row's dim hint, shown on hover (D7.5).
+    let entry = o.entries.iter().find(|en| en.node == crate_).unwrap();
+    assert_eq!(entry.instance.as_deref(), Some("pieces/crate.escene"));
 }
 
 #[test]
@@ -376,4 +415,24 @@ fn the_editor_config_finds_the_scene_folder() {
     assert_eq!(c.scene_root(), PathBuf::from("games/x/scenes"));
     let c = c.with_scene_root("elsewhere");
     assert_eq!(c.scene_root(), PathBuf::from("elsewhere"));
+}
+
+#[test]
+fn each_scene_keeps_its_zoom_and_pan_for_the_session() {
+    let (mut e, _dir) = editor();
+    assert!(app(&e).layout.view.fit);
+    let command = if cfg!(target_os = "macos") {
+        Key::LeftSuper
+    } else {
+        Key::LeftControl
+    };
+    press(&mut e, &[command, Key::Equal]);
+    let yard = app(&e).layout.view;
+    assert!(!yard.fit);
+    pick(&mut e, "pieces/crate.escene", false);
+    assert_eq!(opened(&e).as_deref(), Some("pieces/crate.escene"));
+    assert!(app(&e).layout.view.fit, "a scene opens fitted");
+    pick(&mut e, "levels/yard.escene", false);
+    assert_eq!(opened(&e).as_deref(), Some("levels/yard.escene"));
+    assert_eq!(app(&e).layout.view, yard, "as it was left");
 }

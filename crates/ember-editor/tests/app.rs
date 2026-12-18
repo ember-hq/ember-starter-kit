@@ -186,9 +186,11 @@ fn the_outline_lists_every_scene_node() {
 fn clicking_a_node_fills_the_inspector() {
     let mut e = editor();
     select_sprite(&mut e);
-    let header = panel::<Inspector>(&e.tree).unwrap().header;
-    assert_eq!(label(&e, header), "Class  Block");
-    assert_eq!(texts(&e, "size"), ["32.0", "32.0"]);
+    let i = panel::<Inspector>(&e.tree).unwrap();
+    let (header, chip) = (i.header, i.script_chip);
+    assert_eq!(label(&e, header), "Block");
+    assert_eq!(widget::<Button>(&e, chip).text, "No script");
+    assert_eq!(texts(&e, "size"), ["32", "32"]);
     let _texture = row(&e, "texture");
     let b = outline_button(&e, "Sprite");
     assert!(widget::<Button>(&e, b).selected, "the row is highlighted");
@@ -203,7 +205,7 @@ fn editing_size_updates_the_document_and_the_preview() {
     let a = app(&e);
     assert!(a.doc.is_dirty());
     assert!(a.status.contains("size = 64.0, 64.0"), "{}", a.status);
-    assert_eq!(texts(&e, "size"), ["64.0", "64.0"]);
+    assert_eq!(texts(&e, "size"), ["64", "64"]);
     assert!(drawn_sizes(&e).contains(&Vec2::new(64.0, 64.0)));
     let save = panel::<Toolbar>(&e.tree).unwrap().save;
     assert_eq!(widget::<Button>(&e, save).text, "Save ●");
@@ -216,7 +218,7 @@ fn a_bad_value_is_reported_and_the_field_restored() {
     edit(&mut e, "size", 0, "huge");
     assert!(!app(&e).doc.is_dirty());
     assert!(app(&e).status.contains("a number"), "{}", app(&e).status);
-    assert_eq!(texts(&e, "size"), ["32.0", "32.0"]);
+    assert_eq!(texts(&e, "size"), ["32", "32"]);
 }
 
 #[test]
@@ -247,13 +249,36 @@ fn the_preview_is_clipped_to_its_area() {
 }
 
 #[test]
-fn escape_quits_but_asks_twice_with_unsaved_changes() {
+fn quitting_asks_with_unsaved_changes_and_never_drops_them() {
     let mut e = editor();
     select_sprite(&mut e);
     edit(&mut e, "size", 0, "64");
-    assert!(press(&mut e, Key::Escape), "first Escape only warns");
-    assert!(app(&e).status.contains("Escape again"));
-    assert!(!press(&mut e, Key::Escape), "second Escape quits");
+    let quit = || Input {
+        keys_pressed: vec![Key::Q],
+        keys_down: vec![Key::LeftSuper, Key::Q],
+        ..Input::default()
+    };
+    // Escape never quits.
+    assert!(press(&mut e, Key::Escape));
+    assert!(step(&mut e, Input::default()));
+    assert!(!app(&e).status.contains("save them before quitting"));
+    assert!(step(&mut e, quit()), "Cmd+Q only asks");
+    assert!(step(&mut e, Input::default()));
+    assert!(app(&e).status.contains("save them before quitting"));
+    // In the alert Escape is Cancel (D7.7): the editor stays.
+    assert!(press(&mut e, Key::Escape));
+    assert!(step(&mut e, Input::default()));
+    assert!(app(&e).doc.is_dirty());
+    // Asked again, Cmd+Backspace is Don't save: it quits.
+    assert!(step(&mut e, quit()));
+    assert!(step(&mut e, Input::default()));
+    let discard = Input {
+        keys_pressed: vec![Key::Backspace],
+        keys_down: vec![Key::LeftSuper, Key::Backspace],
+        ..Input::default()
+    };
+    let running = step(&mut e, discard) && step(&mut e, Input::default());
+    assert!(!running, "Don't save quits");
 }
 
 #[test]
@@ -310,4 +335,83 @@ fn the_panels_follow_the_window_when_it_is_resized() {
     assert!(e.rendering().calls().iter().any(
         |c| matches!(c, RecordedCall::PushClipRect { rect, .. } if *rect == layout.preview())
     ));
+}
+
+#[test]
+fn the_edit_view_shows_lights_with_their_shadows() {
+    let dir = std::env::temp_dir().join(format!("ember-editor-shadows-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.escene");
+    std::fs::write(
+        &path,
+        r#"(
+    format: 1,
+    uid: "uid://edit_view_shadows",
+    nodes: [
+        (name: "Room", class: "Node2D"),
+        (name: "Pillar", class: "Shape2D", parent: ".", properties: {
+            "position": Vec2(60.0, 40.0), "casts_shadow": Bool(true),
+        }),
+        (name: "Dark", class: "Darkness2D", parent: "."),
+        (name: "Lamp", class: "Light2D", parent: ".", properties: {
+            "position": Vec2(20.0, 40.0), "radius": Float(80.0), "shadows": Bool(true),
+        }),
+        (name: "Roof", class: "Occluder2D", parent: ".", properties: {
+            "position": Vec2(20.0, 0.0),
+            "points": Array([Vec2(-10.0, 0.0), Vec2(10.0, 0.0), Vec2(0.0, 8.0)]),
+        }),
+    ],
+)"#,
+    )
+    .unwrap();
+    let mut renderer = MockRenderer::new();
+    renderer.grant(ember_servers::RenderFeature::Shadows);
+    let mut e = SceneLoop::new(
+        build_tree(Document::open(path, nodes::classes()).unwrap()),
+        renderer,
+        MockAudio::new(),
+        Rect::new(0.0, 0.0, 1100.0, 700.0),
+    );
+    assert!(e.init());
+    e.draw();
+    let shadows = e
+        .rendering()
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            RecordedCall::DrawLights { shadows, .. } => Some(shadows.clone()),
+            _ => None,
+        })
+        .expect("the darkness is drawn in the edit view");
+    assert_eq!(shadows.len(), 1);
+    assert_eq!(shadows[0].len(), 2, "the pillar and the roof stop the lamp");
+    // The game does not draw the roof (ADR-105); the edit view outlines
+    // it, faint: one line per side.
+    let lines = e
+        .rendering()
+        .calls()
+        .iter()
+        .filter(|c| {
+            matches!(c, RecordedCall::DrawLine { color, .. }
+                if *color == ember_editor::app::preview::occluder())
+        })
+        .count();
+    assert_eq!(lines, 3, "the roof's three sides");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_status_bar_names_the_class_only_when_the_name_does_not_say_it() {
+    let mut e = editor();
+    select_sprite(&mut e);
+    let summary = app(&e).chrome_text().summary;
+    assert!(summary.starts_with("Sprite · Block · "), "{summary}");
+    // The root is `Player`, of class `Player`: said once.
+    let b = outline_button(&e, "Player");
+    click_button(&mut e, b);
+    let summary = app(&e).chrome_text().summary;
+    assert!(
+        summary.starts_with("Player · ") && !summary.contains("Player · Player"),
+        "{summary}"
+    );
 }

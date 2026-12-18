@@ -210,7 +210,7 @@ this repository with `git`, pinned to a release:
 
 ```toml
 [dependencies]
-ember = { git = "https://github.com/ember-hq/ember-starter-kit", tag = "v0.3.0" }
+ember = { git = "https://github.com/ember-hq/ember-starter-kit", tag = "v0.4.0" }
 ```
 
 Expect API changes between minor versions before 1.0; the

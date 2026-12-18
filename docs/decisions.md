@@ -3,11 +3,11 @@
 Every change to the engine's design gets an ADR (architecture decision
 record): the context, the decision, the alternatives I turned down, and the
 consequences. Comments in the code cite them by number ("ADR-052"). This
-page is the digest: one paragraph per decision, as built in Ember 0.3.
+page is the digest: one paragraph per decision, as built in Ember 0.4.
 
 Status words: **accepted** (built as described), **amended** (built, then
 changed by a later ADR), **superseded** (replaced), **not built** (agreed,
-not implemented yet), **proposed** (planned for v0.3, not settled).
+not implemented yet).
 Number 044 is not listed: it was never needed.
 
 ## Foundations
@@ -54,7 +54,7 @@ Node ids are generational slotmap keys in a newtype, so an id of a removed
 node never points at a new one.
 
 ### ADR-008
-**Fixed-step physics, variable-step process** · accepted.
+**Fixed-step physics, variable-step process** · amended by ADR-088.
 `physics_process` runs at a fixed 1/60 s (several times in a slow frame,
 capped); `process` runs once per frame with the real `dt`. Movement and
 collisions go in the first, UI and interpolation in the second.
@@ -186,7 +186,7 @@ A node is two traits: `NodeName` (name, properties; generated) and `Node`
 no behaviour writes `impl Node for T {}`.
 
 ### ADR-037
-**Exported properties; scenes written from live trees** · accepted.
+**Exported properties; scenes written from live trees** · amended by ADR-092.
 `#[export]` fields become properties the editor and `.escene` files can
 read and write (`bool`, integers, floats, `String`, `Vec2`, `Color`,
 `Option`, `Vec`). A `SceneWriter` writes a tree back to a scene file;
@@ -360,7 +360,7 @@ window icon.
 default.
 
 ### ADR-052
-**Input action map** · accepted.
+**Input action map** · amended by ADR-095.
 An `actions.ron` file binds names to keys, gamepad buttons, mouse buttons
 and swipes. Nodes ask `input.action_pressed("left")`, never for a key, so
 keyboard, touch and gamepad share one code path.
@@ -517,3 +517,175 @@ Only what differs from the default is written.
 
 ### ADR-087
 **Image regions; a saved `z` is relative to the class** · accepted.
+
+## 0.4: looks, devices, and an editor you can drive
+
+### ADR-088
+**A fixed step reads the input collected since the last one** · accepted, amends ADR-008.
+`StepInput` collects presses and releases frame by frame and hands them
+to the next physics step only. A press shorter than a frame is no longer
+lost, and a frame with two steps no longer sees it twice. `process` still
+reads the frame.
+
+### ADR-089
+**Script methods added in 0.4 are looked up last** · accepted.
+New node methods such as `timer:start()` or `sprite:play()` come after a
+property, a 0.3 method and the script's own fields and functions, so no
+0.3 script changes meaning. A method exists only on the class that has it.
+
+### ADR-090
+**Looks are optional renderer features with a plain fallback** · accepted.
+Blend modes, flash, outline, off-screen pictures and lights are
+`RenderingServer` methods whose default draws the plain thing;
+`RenderFeature` says what a renderer can do. `Darkness2D` multiplies what
+is under its `z` by a map of the `Light2D`s. Sharp pixels, canvas fit and
+the backdrop are project settings, so a scene does not know the window's
+shape.
+
+### ADR-091
+**The editor has a Luau API, and commands that run with no window** · accepted.
+An `editor` table (`open`, `add`, `set`, `connect`, `save`…) edits the
+open scene; each call is one undoable command, checked as an inspector
+edit is. `ember-editor run`, `check`, `classes` and `export` work on a
+project folder with no window, in the same sandbox as a game's scripts,
+and nothing is saved unless the script calls `editor.save()`. `check`
+reports `path:line: message` for everything loading only warns about.
+
+### ADR-092
+**A node added in the editor saves only what differs from its class** · accepted, amends ADR-037.
+Such a node used to write every property, defaults included. It is now
+written like a node opened from the file, so scenes stay small and follow
+a default that changes later. `from_tree`, which has no file to keep,
+still writes everything.
+
+### ADR-093
+**Window mode, the clipboard and files are requests the runner carries out** · accepted.
+A node or script asks the tree for fullscreen, a copy or a file export;
+the runner does it after the frame, and the answers (the window's mode,
+pasted text, dropped or picked files) come back in `Input`. Fullscreen is
+borderless on every desktop OS, so there is no third mode. On the web a
+small plugin, `ember_platform.js`, keeps a request the browser refuses for
+the player's next click or key. There is no native file dialog: files
+come in by drag and drop.
+
+### ADR-094
+**The save kit seals every save and keeps the ones before it** · accepted.
+`SaveKit` (in Luau, `saves`) writes each save with the game's name, a
+data version and a checksum, keeps rolling backups and reads the newest
+whole one. Migrations are one step per version. A save code is the sealed
+save, compressed, on one line after `EMBER1.`, so a save can move to
+another copy of the game. It sits on `Storage`, which does not change.
+
+### ADR-095
+**Gamepads: gilrs natively, the browser's Gamepad API on the web** · accepted, amends ADR-052.
+Every pad drives the same player. Sticks and triggers bind to actions as
+half axes (`LeftStickLeft`, `RightTrigger`…) past a dead zone, and give
+an action a strength from 0 to 1, so `action_axis` and `action_vector`
+are analog. A key or button is strength 1.
+
+### ADR-096
+**The editor's shell is the user's own, in a PTY** · accepted.
+A Shell tab runs the user's shell in the game's folder, on
+`alacritty_terminal`. Only the user types there: no project file, script
+or bridge can start a command, and the editor never reads what is typed.
+No player, export or web build contains it.
+
+### ADR-097
+**Shaders: a material on any drawable, and on the screen** · accepted.
+A drawable's `material` is one of five built-ins (`outline`, `flash`,
+`dissolve`, `water`, `crt`) or a `.eshader` file: a GLSL ES 1.00 fragment
+whose `uniform`s, with their defaults, become the parameters in
+`material_params`. `ScreenEffect` shades everything drawn before it. A
+shader that does not compile is reported once as `file:line: message` and
+the node draws plainly. Shaders are fragment-only, with at most 16
+pipelines and 4 nested layers, so they also run on WebGL 1.
+
+### ADR-098
+**The console runs a line of Luau in the game, or on the scene** · amended by ADR-106.
+While playing, a line runs in the game's sealed VM between frames, with
+its variables kept from line to line; while editing, it runs on the open
+scene through the `editor` table. The player has the same console in a
+dev run; an exported game has it only if `game.eproject` sets
+`dev_console: true`. The sandbox gains nothing that reaches files, the
+network or a shell.
+
+### ADR-099
+**The tree times each frame, by part and by script, when asked** · amended by ADR-106.
+A profiler in `NodeTree`, off by default, times scripts, physics,
+process, UI and drawing, and each script file on its own. The editor's
+Profiler tab and Luau's `perf` read it. On the web its clock is the
+page's, so nothing calls `Instant` there.
+
+### ADR-100
+**Pictures are drawn off-screen in a window nobody sees** · accepted.
+`ember-editor render` and `play` build a scene as the player does and save
+PNG frames from an off-screen target. A run is the same every time: one
+fixed step a frame, a seeded `math.random`, the player's hands read from
+an input file. On macOS no window shows and the focus stays where it was;
+elsewhere a small window shows for the run.
+
+### ADR-101
+**Shadows are cut out of the light map's alpha** · amended by ADR-105.
+A `Light2D` with `shadows` on is stopped by colliding tiles and by shapes
+with `casts_shadow`. The CPU turns each face that looks away from the
+light into a shadow piece, and the GPU cuts those out of the light map's
+alpha before adding that light: no stencil, so it works on WebGL 1.
+`tree.set_shadows(false)` turns them all off.
+
+### ADR-102
+**While playing, the editor shows the running game, and Keep writes a change into the scene** · amended by ADR-106.
+The Scene tab can list the running tree, and a live inspector shows a
+running node's values as they change and changes them at once. Keep and
+Keep all write those changes into the open scene, one undo step each, for
+nodes that came from that scene. What is not kept is gone on Stop.
+
+### ADR-103
+**An MCP client reaches the open editor through a bridge the user turns on** · accepted.
+`ember-editor mcp` is an MCP server on stdio that forwards each tool call
+to the open editor over loopback TCP. The bridge is off by default and on
+for one window, with a new token each session, shown on screen and read
+from a file only the user can read. It knows a fixed list of operations:
+no shell, no file outside the game, no script a file names, and each Luau
+call is one undo step.
+
+### ADR-104
+**What a running game says goes through one log sink** · accepted.
+`ember_core::log` writes to stdout and stderr natively and to the
+browser's console on the web, where `println!` writes nowhere. Prints,
+warnings, shader errors and missing files all use it.
+
+### ADR-105
+**Tiles that let light through, polygons that cast, soft shadow edges** · accepted, amends ADR-101.
+A tile's `casts_shadow` can let light through a tile that collides.
+`Occluder2D` is a polygon that casts a shadow and is not drawn.
+`shadow_blur` on a light softens each shadow's edge in the same alpha
+pass, with no extra render target.
+
+### ADR-106
+**Pick a running node in the game view; a console that completes** · accepted, amends ADR-098, ADR-099 and ADR-102.
+While playing, Pick mode or Cmd/Ctrl+click picks the node under the
+pointer, and the game view outlines it. Tab completes a name in the
+console without running any code, and a chunk left open waits for more
+lines. The Profiler tab graphs the last 300 frames.
+
+### ADR-107
+**A root wires its children with `ctx.wire` and `ctx.relay`** · accepted.
+`ctx.wire(Hud::point_scored)` connects a signal to a method of the root's
+first child of that type; `ctx.relay` also emits what the method returns.
+The signal and node types are inferred from the method. Two games had
+each written these helpers by hand.
+
+### ADR-108
+**One description per property** · accepted.
+A Rust field's `///` comment, a shader uniform's comment and a script
+export's `--` comment are written once and read everywhere: the
+inspector's tooltip, `classes`, `classes --json` and the Luau reference.
+A shader comment that starts with `[min, max]` gives a range the
+inspector shows but never enforces.
+
+### ADR-109
+**One node can be paused with a `Disabled` process mode** · accepted.
+A node set to `disabled` does not process, nor does anything under it,
+whatever the tree's pause; `ready` and drawing go on. Scenes save it only
+when it is not `inherit`. I turned down a `paused` export on `Tween`,
+`Timer` and the players: it would miss scripted nodes and whole branches.

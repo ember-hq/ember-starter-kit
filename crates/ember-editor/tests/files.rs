@@ -391,3 +391,14 @@ fn renaming_a_script_follows_requires_without_the_extension() {
         "local a = require(\"scripts/lib/format\")\nlocal b = require('scripts/lib/format.luau')\nlocal c = require(\"scripts/number\")\n"
     );
 }
+
+/// The Project tab's rows show an image's size, read from its header.
+#[test]
+fn a_png_size_is_read_from_its_header() {
+    let png = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/test_fixtures/pixel.png");
+    assert_eq!(ember_editor::files::png_size(&png), Some((2, 2)));
+    let dir = temp("png-size");
+    write(&dir, "not.png", "no picture here");
+    assert_eq!(ember_editor::files::png_size(&dir.join("not.png")), None);
+    assert_eq!(ember_editor::files::png_size(&dir.join("none.png")), None);
+}

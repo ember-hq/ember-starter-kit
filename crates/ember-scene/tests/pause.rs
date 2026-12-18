@@ -98,3 +98,141 @@ fn a_removed_node_forgets_its_mode() {
     tree.flush(&mut h.servers());
     assert_eq!(tree.process_mode(menu), ProcessMode::Inherit);
 }
+
+#[test]
+fn a_disabled_node_and_everything_under_it_stop() {
+    let log = new_log();
+    let (mut tree, [game, player, menu, button]) = tree(&log);
+    let mut h = Harness::new();
+    tree.flush(&mut h.servers());
+    tree.set_process_mode(game, ProcessMode::Disabled);
+    assert!(tree.is_process_disabled(player), "inherited from game");
+    assert!(!tree.is_process_disabled(menu));
+    log.lock().unwrap().clear();
+    tree.process(&mut h.servers(), 0.1);
+    tree.physics_process(&mut h.servers(), 0.1);
+    assert_eq!(
+        processed(&log),
+        [
+            "root:process",
+            "menu:process",
+            "button:process",
+            "root:physics",
+            "menu:physics",
+            "button:physics"
+        ]
+    );
+
+    // A child's own `Always` does not escape a disabled parent, paused
+    // tree or not.
+    tree.set_process_mode(player, ProcessMode::Always);
+    tree.set_paused(true);
+    assert!(!tree.runs_while_paused(player));
+    log.lock().unwrap().clear();
+    tree.process(&mut h.servers(), 0.1);
+    assert_eq!(processed(&log), Vec::<String>::new());
+
+    // Back to `Inherit`: it runs again.
+    tree.set_paused(false);
+    tree.set_process_mode(game, ProcessMode::Inherit);
+    log.lock().unwrap().clear();
+    tree.process(&mut h.servers(), 0.1);
+    assert_eq!(processed(&log).len(), 5);
+    let _ = button;
+}
+
+#[test]
+fn a_disabled_timer_does_not_count() {
+    use ember_scene::Timer;
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    let timer = tree.insert(Timer::new(0.5).autostarting());
+    tree.attach(timer, root).unwrap();
+    let mut h = Harness::new();
+    tree.flush(&mut h.servers());
+    tree.set_process_mode(timer, ProcessMode::Disabled);
+    for _ in 0..10 {
+        tree.process(&mut h.servers(), 0.1);
+    }
+    let left = |tree: &NodeTree| tree.get_as::<Timer>(timer).unwrap().time_left();
+    assert_eq!(left(&tree), 0.5, "held still while disabled");
+    tree.set_process_mode(timer, ProcessMode::Inherit);
+    tree.process(&mut h.servers(), 0.1);
+    assert!(left(&tree) < 0.5, "counts again");
+}
+
+#[test]
+fn process_modes_have_names() {
+    for mode in ProcessMode::ALL {
+        assert_eq!(ProcessMode::from_name(mode.name()), Some(mode));
+    }
+    assert_eq!(ProcessMode::from_name("sometimes"), None);
+}
+
+const PAUSED_SCENE: &str = r#"(
+    format: 1,
+    uid: "uid://paused",
+    nodes: [
+        (
+            name: "Root",
+            class: "Node2D",
+        ),
+        (
+            name: "Glow",
+            class: "Tween",
+            parent: ".",
+            process_mode: "disabled",
+        ),
+        (
+            name: "Clock",
+            class: "Timer",
+            parent: ".",
+        ),
+    ],
+)"#;
+
+fn builtin() -> ember_core::ClassDB {
+    let mut db = ember_core::ClassDB::new();
+    ember_scene::register_builtin(&mut db);
+    db
+}
+
+#[test]
+fn the_mode_saves_and_loads() {
+    let db = builtin();
+    let scene = ember_scene::PackedScene::from_ron(PAUSED_SCENE).unwrap();
+    let mut tree = NodeTree::new();
+    let tracked = scene.instantiate_tracked(&db, &mut tree).unwrap();
+    let root = tracked.root;
+    let glow = tree.find(root, "Glow").unwrap();
+    let clock = tree.find(root, "Clock").unwrap();
+    assert_eq!(tree.process_mode(glow), ProcessMode::Disabled);
+    assert_eq!(tree.process_mode(clock), ProcessMode::Inherit);
+
+    // Unchanged, it saves to the same text; only a mode other than
+    // `inherit` is written (ADR-092).
+    let resaved = scene.resave(&tree, root, &db, &tracked.origins).unwrap();
+    assert_eq!(resaved.to_ron(), scene.to_ron());
+    tree.set_process_mode(glow, ProcessMode::Inherit);
+    tree.set_process_mode(clock, ProcessMode::Always);
+    let text = scene
+        .resave(&tree, root, &db, &tracked.origins)
+        .unwrap()
+        .to_ron();
+    assert_eq!(text.matches("process_mode").count(), 1, "{text}");
+    assert!(text.contains("process_mode: \"always\""), "{text}");
+
+    // `from_tree` writes it too.
+    let full = ember_scene::PackedScene::from_tree(&tree, root, &db, "uid://x").unwrap();
+    let mut again = NodeTree::new();
+    let back = full.instantiate(&db, &mut again).unwrap();
+    let clock = again.find(back, "Clock").unwrap();
+    assert_eq!(again.process_mode(clock), ProcessMode::Always);
+}
+
+#[test]
+fn an_unknown_mode_is_a_parse_error() {
+    let text = PAUSED_SCENE.replace("\"disabled\"", "\"sleepy\"");
+    let err = ember_scene::PackedScene::from_ron(&text).unwrap_err();
+    assert!(err.to_string().contains("sleepy"), "{err}");
+}

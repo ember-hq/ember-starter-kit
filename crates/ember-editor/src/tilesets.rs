@@ -31,6 +31,9 @@ pub fn tile_line(t: &Tile) -> String {
     if !t.collides {
         line.push_str(", collides: false");
     }
+    if !t.casts_shadow {
+        line.push_str(", casts_shadow: false");
+    }
     line.push(')');
     line
 }
@@ -224,6 +227,23 @@ mod tests {
         let mut none = back.clone();
         none.autotile = None;
         assert!(!write_tileset(&text, &back, &none).contains("autotile"));
+    }
+
+    #[test]
+    fn a_tile_that_lets_light_through_says_so_on_its_line() {
+        let mut glass = Tile::atlas('-', "glass", 3, 0);
+        assert_eq!(
+            tile_line(&glass),
+            r#"(symbol: '-', name: "glass", atlas: Some((3, 0)))"#
+        );
+        glass.casts_shadow = false;
+        let line = tile_line(&glass);
+        assert_eq!(
+            line,
+            r#"(symbol: '-', name: "glass", atlas: Some((3, 0)), casts_shadow: false)"#
+        );
+        let set = TileSet::from_ron(&format!("(tiles: [{line}])")).unwrap();
+        assert_eq!(set.tiles, [glass]);
     }
 
     #[test]

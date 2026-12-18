@@ -19,7 +19,7 @@
 //! file (`TileDraft`).
 
 use super::atlas::{AtlasView, CellPicked, editor_control};
-use super::style::{self, BRAND, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, CONTROL_H, ROW_H, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_label,
     set_visible,
@@ -57,7 +57,7 @@ pub struct SlotPicked {
 }
 
 const SLOT: f32 = 44.0;
-const GAP: f32 = 4.0;
+const GAP: f32 = space::XS;
 
 /// The 16 neighbour cases of an autotile rule, each drawn with its
 /// tile and bars on the sides where the neighbour is terrain.
@@ -135,7 +135,7 @@ impl Control for AutotileGrid {
         let small = theme.font_size_small;
         for i in 0..16 {
             let r = self.slot_rect(i);
-            ui.draw_background(r, style::VIEWPORT_BG);
+            ui.draw_background(r, style::palette().scene_view);
             let inner = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, r.h - 16.0);
             match (self.texture, self.regions[i]) {
                 (Some(t), Some(src)) => ui.render().draw_sprite(t, inner, Some(src), Color::WHITE),
@@ -147,7 +147,12 @@ impl Control for AutotileGrid {
                 ),
             }
             // A bar on each side whose neighbour is terrain.
-            let bar = Color::new(BRAND.r, BRAND.g, BRAND.b, 0.85);
+            let bar = Color::new(
+                style::palette().accent.r,
+                style::palette().accent.g,
+                style::palette().accent.b,
+                0.85,
+            );
             if i & 1 != 0 {
                 ui.draw_background(Rect::new(r.x + 8.0, r.y + 1.0, r.w - 16.0, 4.0), bar);
             }
@@ -164,7 +169,11 @@ impl Control for AutotileGrid {
             ui.draw_border(
                 r,
                 if on { 2.0 } else { 1.0 },
-                if on { BRAND } else { SEPARATOR },
+                if on {
+                    style::palette().accent
+                } else {
+                    style::palette().line
+                },
             );
             ui.draw_text(
                 &format!("{i}"),
@@ -211,6 +220,8 @@ pub struct TilePanel {
     pub add_tile: NodeId,
     pub remove_tile: NodeId,
     pub collides: NodeId,
+    /// A colliding tile stops light, or lets it through (ADR-105).
+    pub casts_shadow: NodeId,
     pub clear_atlas: NodeId,
     pub autotile: NodeId,
     pub grid: NodeId,
@@ -226,45 +237,49 @@ impl TilePanel {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
-                .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
+                .with_padding(space::panel()),
         );
         let column = add(
             tree,
             panel,
             VBox::new()
-                .with_spacing(6.0)
+                .with_spacing(space::SECTION_GAP)
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let head = add(tree, column, HBox::new().with_spacing(4.0));
+        let head = add(tree, column, HBox::new().with_spacing(space::INLINE_GAP));
         let title = add(
             tree,
             head,
             Label::new("")
-                .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
+                .with_min_size(Vec2::new(0.0, CONTROL_H))
                 .expanding(),
         );
         let small = |t: &str| {
             Button::new(t)
                 .flat()
-                .with_min_size(Vec2::new(0.0, ROW_H + 2.0))
+                .with_min_size(Vec2::new(0.0, CONTROL_H))
         };
         let undo = add(tree, head, small("Undo"));
         let redo = add(tree, head, small("Redo"));
         let save = add(tree, head, small("Save").with_hint(style::command_key("S")));
         let close = add(tree, head, small("×"));
-        let body = add(tree, column, HBox::new().with_spacing(8.0).expanding());
+        let body = add(
+            tree,
+            column,
+            HBox::new().with_spacing(space::LG).expanding(),
+        );
 
         let mut fields = Vec::new();
         let field_row = |tree: &mut NodeTree, parent: NodeId, caption: &str| {
-            let row = add(tree, parent, HBox::new().with_spacing(4.0));
+            let row = add(tree, parent, HBox::new().with_spacing(space::LABEL_GAP));
             add(
                 tree,
                 row,
                 Label::new(caption)
                     .with_color(theme.text_dim)
-                    .with_min_size(Vec2::new(64.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(64.0, CONTROL_H)),
             );
             row
         };
@@ -272,7 +287,7 @@ impl TilePanel {
             add(
                 tree,
                 row,
-                TextInput::new().with_min_size(Vec2::new(w, ROW_H + 2.0)),
+                TextInput::new().with_min_size(Vec2::new(w, CONTROL_H)),
             )
         };
 
@@ -281,7 +296,7 @@ impl TilePanel {
             tree,
             body,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(space::ROW_GAP)
                 .with_min_size(Vec2::new(220.0, 0.0)),
         );
         add(tree, left, style::caption("Atlas"));
@@ -292,7 +307,7 @@ impl TilePanel {
         add(
             tree,
             r,
-            Label::new("×").with_min_size(Vec2::new(0.0, ROW_H + 2.0)),
+            Label::new("×").with_min_size(Vec2::new(0.0, CONTROL_H)),
         );
         fields.push((input(tree, r, 54.0), TileField::TileH));
         for (caption, what) in [
@@ -304,21 +319,21 @@ impl TilePanel {
         }
         let filter = add(tree, left, small("Pixel art (sharp)"));
         add(tree, left, style::caption("Tiles"));
-        let r = add(tree, left, HBox::new().with_spacing(4.0));
+        let r = add(tree, left, HBox::new().with_spacing(space::INLINE_GAP));
         fields.push((
             add(
                 tree,
                 r,
                 TextInput::new()
                     .with_placeholder("x name")
-                    .with_min_size(Vec2::new(96.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(96.0, CONTROL_H)),
             ),
             TileField::NewTile,
         ));
         let add_tile = add(tree, r, small("Add"));
         let remove_tile = add(tree, r, small("Remove"));
         let scroll = add(tree, left, ScrollContainer::new().expanding());
-        let tile_list = add(tree, scroll, VBox::new().with_spacing(1.0));
+        let tile_list = add(tree, scroll, VBox::new().with_spacing(0.0));
 
         // Middle: the atlas.
         let atlas = add(
@@ -334,16 +349,18 @@ impl TilePanel {
             tree,
             body,
             VBox::new()
-                .with_spacing(4.0)
-                .with_min_size(Vec2::new(AutotileGrid::size().x + 8.0, 0.0)),
+                .with_spacing(space::ROW_GAP)
+                .with_min_size(Vec2::new(AutotileGrid::size().x + space::SM, 0.0)),
         );
         add(tree, right, style::caption("Tile"));
         let r = field_row(tree, right, "Symbol");
         fields.push((input(tree, r, 40.0), TileField::Symbol));
         let r = field_row(tree, right, "Name");
         fields.push((input(tree, r, 120.0), TileField::Name));
-        let r = add(tree, right, HBox::new().with_spacing(4.0));
+        let r = add(tree, right, HBox::new().with_spacing(space::INLINE_GAP));
         let collides = add(tree, r, small("Collides"));
+        let casts_shadow = add(tree, r, small("Casts shadow"));
+        let r = add(tree, right, HBox::new().with_spacing(space::INLINE_GAP));
         let clear_atlas = add(tree, r, small("No atlas cell"));
         add(tree, right, style::caption("Autotile"));
         let autotile = add(tree, right, small("Paint terrain with this set"));
@@ -359,7 +376,7 @@ impl TilePanel {
                 r,
                 TextInput::new()
                     .with_placeholder("P>Q 12")
-                    .with_min_size(Vec2::new(120.0, ROW_H + 2.0)),
+                    .with_min_size(Vec2::new(120.0, CONTROL_H)),
             ),
             TileField::Variants,
         ));
@@ -394,6 +411,7 @@ impl TilePanel {
             add_tile,
             remove_tile,
             collides,
+            casts_shadow,
             clear_atlas,
             autotile,
             grid,
@@ -478,6 +496,12 @@ impl TilePanel {
                 self.collides,
                 tile.is_some_and(|t| t.collides),
                 tile.is_some(),
+            ),
+            // Only a colliding tile can cast.
+            (
+                self.casts_shadow,
+                tile.is_some_and(|t| t.casts()),
+                tile.is_some_and(|t| t.collides),
             ),
             (
                 self.clear_atlas,
@@ -598,6 +622,7 @@ impl TilePanel {
             (self.close, C::CloseTiles),
             (self.filter, C::ToggleTileFilter),
             (self.collides, C::ToggleCollides),
+            (self.casts_shadow, C::ToggleTileShadow),
             (self.clear_atlas, C::ClearAtlas),
             (self.remove_tile, C::RemoveTile),
             (self.autotile, C::ToggleAutotile),

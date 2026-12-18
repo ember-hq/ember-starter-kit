@@ -85,15 +85,23 @@ fn test_the_selection_outline_follows_the_parent() {
         None,
         &EditorLayout::default(),
     );
-    // (8, 8, 24, 24) in Group's space, ×2 and moved by (100, 40).
-    let outline = Rect::new(116.0, 56.0, 48.0, 48.0);
+    // The crate's (10, 10, 20, 20) in Group's space, ×2 and moved by
+    // (100, 40), with a 3-point gap and a 1.5-point band around it: the
+    // same on screen at any zoom or scale (a band is half the thickness
+    // the backend is given).
+    let points = preview::preview_zoom(None, &EditorLayout::default());
+    let out = 4.5 / points;
+    let outline = Rect::new(120.0 - out, 60.0 - out, 40.0 + 2.0 * out, 40.0 + 2.0 * out);
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
     assert!(
         render.calls().iter().any(|c| matches!(
             c,
             RecordedCall::DrawRectOutline { rect, thickness, .. }
-                if *rect == outline && *thickness == 4.0
+                if close(rect.x, outline.x) && close(rect.y, outline.y)
+                    && close(rect.w, outline.w) && close(rect.h, outline.h)
+                    && close(*thickness, 3.0 / points)
         )),
-        "{:?}",
+        "{outline:?} in {:?}",
         render.calls()
     );
 }

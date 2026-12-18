@@ -8,11 +8,12 @@
 //! colour rectangle per clip (procedural art, tests), as `TileMap` does.
 
 use crate::library::FilterWire;
+use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext, NodeId, NodeName, PropertyHint, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Object, Variant, VariantValue};
-use ember_servers::{RenderingServer, TextureFilter, TextureId};
+use ember_servers::{BlendMode, RenderingServer, SpriteFx, TextureFilter, TextureId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -357,9 +358,21 @@ pub struct AnimatedSprite {
     pub centered: bool,
     /// Moves the frame from the origin (or from centred).
     pub offset: Vec2,
+    /// Painted over the picture; its alpha is how much (v0.4 L2).
+    pub flash: Color,
+    /// A one-pixel line around the picture; clear: none.
+    pub outline: Color,
+    /// How it is laid over what is there (v0.4 L1).
+    pub blend: BlendMode,
+    /// The shader it is drawn through (v0.4 L2, see [`crate::material`]).
+    pub material: String,
+    /// The values its parameters take, by name.
+    pub material_params: MaterialParams,
     pub z: f32,
     pub visible: bool,
     frames: Option<Arc<SpriteFrames>>,
+    /// The `frames_path` the set came from (empty: the game gave its own).
+    attached_path: String,
     /// Keeps the sheet loaded in `ready` cached.
     texture_handle: Option<Handle<Texture>>,
     clip: String,
@@ -368,6 +381,7 @@ pub struct AnimatedSprite {
     frame_time: f32,
     playing: bool,
     finished: bool,
+    material_slot: MaterialSlot,
 }
 
 impl Default for AnimatedSprite {
@@ -382,15 +396,22 @@ impl Default for AnimatedSprite {
             tint: Color::WHITE,
             centered: false,
             offset: Vec2::ZERO,
+            flash: SpriteFx::NONE.flash,
+            outline: SpriteFx::NONE.outline,
+            blend: BlendMode::Alpha,
+            material: String::new(),
+            material_params: MaterialParams::default(),
             z: 0.0,
             visible: true,
             frames: None,
+            attached_path: String::new(),
             texture_handle: None,
             clip: String::new(),
             frame: 0,
             frame_time: 0.0,
             playing: false,
             finished: false,
+            material_slot: MaterialSlot::default(),
         }
     }
 }
@@ -426,6 +447,19 @@ impl AnimatedSprite {
 
     pub fn set_frames(&mut self, frames: Arc<SpriteFrames>) {
         self.frames = Some(frames);
+        self.attached_path.clear();
+    }
+
+    /// The set named by `frames_path`, loaded.
+    pub(crate) fn attach_frames(&mut self, frames: Arc<SpriteFrames>) {
+        self.frames = Some(frames);
+        self.attached_path = self.frames_path.clone();
+    }
+
+    /// `frames` was changed while the game runs: the set shown is not the
+    /// one named any more. The next `process` loads it.
+    fn is_stale(&self) -> bool {
+        !self.attached_path.is_empty() && self.attached_path != self.frames_path
     }
 
     pub fn frames(&self) -> Option<&SpriteFrames> {
@@ -453,6 +487,7 @@ impl AnimatedSprite {
     /// taken.
     pub fn play(&mut self, clip: &str) -> bool {
         if let Some(set) = self.frames.as_deref()
+            && !self.is_stale()
             && set.clip(clip).is_none()
         {
             return false;
@@ -611,6 +646,11 @@ const PROPERTIES: &[&str] = &[
     "tint",
     "centered",
     "offset",
+    "flash",
+    "outline",
+    "blend",
+    "material",
+    "material_params",
     "visible",
     "z",
 ];
@@ -643,6 +683,11 @@ impl NodeName for AnimatedSprite {
             "tint" => Variant::Color(self.tint),
             "centered" => Variant::Bool(self.centered),
             "offset" => Variant::Vec2(self.offset),
+            "flash" => Variant::Color(self.flash),
+            "outline" => Variant::Color(self.outline),
+            "blend" => self.blend.to_variant(),
+            "material" => Variant::String(self.material.clone()),
+            "material_params" => self.material_params.to_variant(),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -679,7 +724,18 @@ impl NodeName for AnimatedSprite {
             ("tint", Variant::Color(c)) => self.tint = *c,
             ("centered", Variant::Bool(b)) => self.centered = *b,
             ("offset", Variant::Vec2(v)) => self.offset = *v,
+            ("flash", Variant::Color(c)) => self.flash = *c,
+            ("outline", Variant::Color(c)) => self.outline = *c,
+            ("blend", v) => match BlendMode::from_variant(v) {
+                Some(blend) => self.blend = blend,
+                None => return false,
+            },
             ("visible", Variant::Bool(b)) => self.visible = *b,
+            ("material", Variant::String(s)) => self.material = s.clone(),
+            ("material_params", v) => match MaterialParams::from_variant(v) {
+                Some(p) => self.material_params = p,
+                None => return false,
+            },
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,
             _ => return false,
@@ -687,8 +743,34 @@ impl NodeName for AnimatedSprite {
         true
     }
 
-    fn property_hint(&self, _key: &str) -> PropertyHint {
-        PropertyHint::None
+    fn property_hint(&self, key: &str) -> PropertyHint {
+        match key {
+            "blend" => PropertyHint::Enum(&BlendMode::NAMES),
+            _ => PropertyHint::None,
+        }
+    }
+
+    fn property_doc(&self, key: &str) -> &'static str {
+        match key {
+            "frames" => "The sprite frames file (.esprites) with its clips.",
+            "clip" => "The clip it shows, by name. A new clip starts at its first frame.",
+            "frame" => "The frame of the clip it shows, from 0.",
+            "playing" => "On: the clip plays. In a scene, it starts as soon as it loads.",
+            "speed_scale" => "How fast the clip plays: 1 is its own speed, 2 twice as fast.",
+            "flip_h" => "Mirrors the frame left to right.",
+            "flip_v" => "Mirrors the frame top to bottom.",
+            "tint" => "Tints the frame: white keeps its colours, and its alpha fades it.",
+            "centered" => {
+                "On: the frame is centred on the node, so it turns about its middle. \
+                 Off: its top-left corner is there."
+            }
+            "offset" => "Moves the frame from the node's place, in pixels.",
+            "flash" => {
+                "Paints the frame in this colour, for a hit. Its alpha is how much: 0 is none."
+            }
+            "outline" => "Draws a one-pixel line of this colour around the frame. Clear: none.",
+            _ => crate::common_property_doc(key),
+        }
     }
 
     fn transform(&self) -> Option<&Transform2D> {
@@ -701,6 +783,23 @@ impl NodeName for AnimatedSprite {
 }
 
 impl Node for AnimatedSprite {
+    fn material(&self) -> Option<MaterialRef<'_>> {
+        Some(MaterialRef {
+            name: &self.material,
+            params: &self.material_params,
+            slot: &self.material_slot,
+            shading: Shading::Own,
+        })
+    }
+
+    fn material_params_mut(&mut self) -> Option<&mut MaterialParams> {
+        Some(&mut self.material_params)
+    }
+
+    fn blend(&self) -> BlendMode {
+        self.blend
+    }
+
     fn local_bounds(&self) -> Option<Rect> {
         self.local_rect()
     }
@@ -716,6 +815,7 @@ impl Node for AnimatedSprite {
     /// Load the set's sheet through the loop's `AssetServer` if it names
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         let Some(set) = &self.frames else { return };
         if set.texture_id.is_some() || set.texture.is_empty() {
             return;
@@ -729,6 +829,22 @@ impl Node for AnimatedSprite {
     }
 
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
+        if self.is_stale() {
+            let path = self.frames_path.clone();
+            self.attached_path = path.clone(); // one try, also when it fails
+            if path.is_empty() {
+                self.frames = None;
+            } else if let Some(assets) = ctx.assets() {
+                match assets.load::<SpriteFrames>(&path) {
+                    Ok(set) => {
+                        self.attach_frames(Arc::new(set.get().clone()));
+                        self.ready(ctx);
+                    }
+                    Err(e) => ember_core::log_warn!("⚠️  {}: {path}: {e}", self.name),
+                }
+            }
+        }
         if self.advance(dt) {
             ctx.emit(AnimationFinished {
                 node: ctx.current_id(),
@@ -761,7 +877,12 @@ impl Node for AnimatedSprite {
                     src.y += src.h;
                     src.h = -src.h;
                 }
-                ctx.render().draw_sprite(tex, dst, Some(src), self.tint);
+                let fx = SpriteFx {
+                    flash: self.flash,
+                    outline: self.outline,
+                };
+                let material = self.material();
+                crate::library::draw_sprite(ctx, tex, dst, src, self.tint, fx, material);
             }
             None => {
                 let c = self.current_clip().map_or(Color::WHITE, |c| c.color);

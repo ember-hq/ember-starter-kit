@@ -45,7 +45,7 @@ pub fn attach_resources(tree: &mut NodeTree, root: NodeId, assets: &AssetServer)
                 Ok(frames) => {
                     let frames = Arc::new(frames.get().clone());
                     if let Some(sprite) = tree.get_as_mut::<AnimatedSprite>(id) {
-                        sprite.set_frames(frames);
+                        sprite.attach_frames(frames);
                     }
                 }
                 Err(e) => failed.push(format!("{path}: {e}")),

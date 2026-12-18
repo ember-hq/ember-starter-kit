@@ -153,6 +153,8 @@ pub struct TextEdit {
     caret: (usize, usize),
     /// The first line shown.
     pub scroll: usize,
+    /// Wheel points not yet a whole line.
+    wheel: f32,
     /// Lines with an error, and its message: underlined in red.
     pub errors: Vec<(usize, String)>,
     /// `None` = `Theme::font_size`.
@@ -175,6 +177,7 @@ impl TextEdit {
             lines: vec![String::new()],
             caret: (0, 0),
             scroll: 0,
+            wheel: 0.0,
             errors: Vec::new(),
             size: None,
             undo: Vec::new(),
@@ -488,6 +491,34 @@ impl Control for TextEdit {
         self.changed();
     }
 
+    /// Pasted text goes in as it is, line breaks included, as one undo
+    /// step (no indent is added).
+    fn on_paste(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text: String = text
+            .chars()
+            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+            .collect();
+        if text.is_empty() {
+            return;
+        }
+        self.before_edit(false);
+        let (l, c) = self.caret;
+        let at = byte_at(&self.lines[l], c);
+        let rest = self.lines[l].split_off(at);
+        let mut parts = text.split('\n');
+        self.lines[l].push_str(parts.next().unwrap_or_default());
+        let mut line = l;
+        for part in parts {
+            line += 1;
+            self.lines.insert(line, part.to_string());
+        }
+        self.caret = (line, self.lines[line].chars().count());
+        self.lines[line].push_str(&rest);
+        self.show_caret();
+        self.changed();
+    }
+
     fn on_activate(&mut self) {
         self.newline();
         self.show_caret();
@@ -531,13 +562,14 @@ impl Control for TextEdit {
         }
     }
 
+    /// Three lines a wheel notch; a trackpad's points add up to lines.
     fn on_mouse_wheel(&mut self, delta: f32) {
-        let steps = (delta.abs().ceil() as usize).max(1) * 3;
-        self.scroll = if delta > 0.0 {
-            self.scroll.saturating_sub(steps)
-        } else {
-            (self.scroll + steps).min(self.lines.len().saturating_sub(1))
-        };
+        self.wheel += delta / (ember_input::NOTCH_POINTS / 3.0);
+        let lines = self.wheel.trunc();
+        self.wheel -= lines;
+        let last = self.lines.len().saturating_sub(1);
+        let to = self.scroll as f32 - lines;
+        self.scroll = (to.max(0.0) as usize).min(last);
     }
 
     fn on_mouse_down(&mut self, button: MouseButton, pos: Vec2) {
@@ -569,15 +601,17 @@ impl Control for TextEdit {
         let rect = self.rect();
         let theme = ui.theme().clone();
         let size = self.size.unwrap_or(theme.font_size);
-        ui.draw_background(rect, theme.field_bg);
+        let radius = theme.corner_radius;
+        ui.draw_background_rounded(rect, radius, theme.field_bg);
         let focused = ui.is_focused();
-        ui.draw_border(
+        ui.draw_border_rounded(
             rect,
+            radius,
             if focused { 2.0 } else { 1.0 },
             if focused {
                 theme.focus_border
             } else {
-                theme.panel_border
+                theme.field_border
             },
         );
         let m = ui.render().measure_text("Mg", size);
@@ -590,8 +624,10 @@ impl Control for TextEdit {
         *self.visible_lines.lock().unwrap_or_else(|e| e.into_inner()) = shown;
         let text_x = rect.x + gutter + TEXT_EDIT_PADDING;
         let text_y = rect.y + TEXT_EDIT_PADDING;
-        ui.draw_background(
+        // Inside the border, so rounded with what is left of its corner.
+        ui.draw_background_rounded(
             Rect::new(rect.x + 1.0, rect.y + 1.0, gutter, (rect.h - 2.0).max(0.0)),
+            (radius - 1.0).max(0.0),
             Color::new(0.0, 0.0, 0.0, 0.18),
         );
         ui.push_clip(Rect::new(rect.x, rect.y, rect.w, rect.h));
@@ -628,13 +664,26 @@ impl Control for TextEdit {
                     Color::new(1.0, 1.0, 1.0, 0.04),
                 );
             }
-            // Character positions (for the caret and clicks).
-            let mut xs = Vec::with_capacity(text.len() + 1);
+            // Character positions (for the caret and clicks). Inside a
+            // word, each is the width of the word up to it, as the font
+            // draws it (kerning included); a space is a fixed width. Words
+            // are drawn one by one at these positions, so a coloured span
+            // never drifts from the text around it.
+            let space_w = m.width / 4.0;
+            let chars: Vec<(usize, char)> = text.char_indices().collect();
+            let mut xs = Vec::with_capacity(chars.len() + 1);
             xs.push(text_x);
             let mut x = text_x;
-            for ch in text.chars() {
-                let wch = ui.render().measure_text(&ch.to_string(), size).width;
-                x += if ch == ' ' { m.width / 4.0 } else { wch };
+            let mut word: Option<(usize, f32)> = None; // (byte start, x)
+            for &(at, ch) in &chars {
+                if ch == ' ' || ch == '\t' {
+                    word = None;
+                    x += space_w;
+                } else {
+                    let (start, x0) = *word.get_or_insert((at, x));
+                    let end = at + ch.len_utf8();
+                    x = x0 + ui.render().measure_text(&text[start..end], size).width;
+                }
                 xs.push(x);
             }
             for (token, range) in tokens(text) {
@@ -645,8 +694,14 @@ impl Control for TextEdit {
                     Token::Number => NUMBER,
                     Token::Comment => COMMENT,
                 };
-                let start = text[..range.start].chars().count();
-                ui.draw_text(&text[range], Vec2::new(xs[start], baseline), size, colour);
+                let mut i = text[..range.start].chars().count();
+                for piece in text[range].split_inclusive([' ', '\t']) {
+                    let run = piece.trim_end_matches([' ', '\t']);
+                    if !run.is_empty() {
+                        ui.draw_text(run, Vec2::new(xs[i], baseline), size, colour);
+                    }
+                    i += piece.chars().count();
+                }
             }
             if error {
                 let end = *xs.last().unwrap_or(&text_x);
@@ -684,6 +739,17 @@ mod tests {
                 e.on_text_input(ch);
             }
         }
+    }
+
+    #[test]
+    fn a_paste_keeps_its_lines_as_one_undo_step() {
+        let mut e = TextEdit::new().with_text("if x then end");
+        e.set_caret(0, 10);
+        e.on_paste("print(1)\r\n  print(2)\n");
+        assert_eq!(e.text(), "if x then print(1)\n  print(2)\nend");
+        assert_eq!(e.caret(), (2, 0));
+        assert!(e.undo());
+        assert_eq!(e.text(), "if x then end");
     }
 
     #[test]

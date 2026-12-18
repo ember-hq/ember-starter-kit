@@ -98,31 +98,47 @@ impl VariantValue for CollisionShapeKind {
 /// A rectangle (`size`) or circle (`radius`) centred on the node's
 /// origin, given to its parent [`Area2D`] or body. `disabled` takes it
 /// out of every test. Draws nothing in the game; the editor outlines it.
+/// With `casts_shadow`, it stops the light of a `Light2D` whose `shadows`
+/// are on (v0.4 L3), as it stops bodies: scaled, never rotated, and
+/// whether `disabled` or not.
 #[derive(Node, Debug, Clone)]
 #[class_name = "CollisionShape2D"]
 pub struct CollisionShape2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// Off: hidden with everything under it, in the game and the editor.
+    /// It still runs, moves and collides.
+    #[export]
+    pub visible: bool,
+    /// Rect uses size, Circle uses radius. It gives its parent area or body
+    /// this shape.
     #[export(enum = "Rect,Circle")]
     pub shape: CollisionShapeKind,
+    /// The rectangle's width and height, in pixels, centred on the node.
     #[export]
     pub size: Vec2,
+    /// The circle's radius, in pixels.
     #[export]
     pub radius: f32,
+    /// On: the shape takes no part in collisions or areas.
     #[export]
     pub disabled: bool,
+    #[export]
+    pub casts_shadow: bool,
 }
 
 impl Default for CollisionShape2D {
     fn default() -> Self {
         Self {
             name: "CollisionShape2D".into(),
+            visible: true,
             transform: Transform2D::IDENTITY,
             shape: CollisionShapeKind::Rect,
             size: Vec2::splat(32.0),
             radius: 16.0,
             disabled: false,
+            casts_shadow: false,
         }
     }
 }
@@ -176,6 +192,45 @@ impl CollisionShape2D {
 }
 
 impl Node for CollisionShape2D {
+    fn visible(&self) -> bool {
+        self.visible
+    }
+
+    fn casts_shadow(&self) -> bool {
+        self.casts_shadow
+    }
+
+    fn occluders(
+        &self,
+        space: Affine2,
+        light: &ember_servers::Light,
+        out: &mut ember_servers::Outlines,
+    ) {
+        let area = light.bounds();
+        let at = Affine2::from_translation(space.translation);
+        match self.world_shape(space).0 {
+            Shape::Aabb { half_size } => {
+                let rect = Rect::new(
+                    -half_size.x,
+                    -half_size.y,
+                    half_size.x * 2.0,
+                    half_size.y * 2.0,
+                );
+                super::light::rect_occluder(at, rect, area, out);
+            }
+            Shape::Circle { radius } => {
+                super::light::round_occluder(
+                    at,
+                    radius,
+                    super::light::CIRCLE_SIDES,
+                    0.0,
+                    area,
+                    out,
+                );
+            }
+        }
+    }
+
     fn local_bounds(&self) -> Option<Rect> {
         Some(match self.shape {
             CollisionShapeKind::Rect => Rect::new(
@@ -202,10 +257,16 @@ pub struct Area2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// Off: hidden with everything under it, in the game and the editor.
+    /// It still runs, moves and collides.
+    #[export]
+    pub visible: bool,
     #[export]
     pub collision_layer: u32,
     #[export]
     pub collision_mask: u32,
+    /// On: it reports bodies coming in and going out. Off: every body counts as
+    /// gone.
     #[export]
     pub monitoring: bool,
     overlapping: Vec<NodeId>,
@@ -215,6 +276,7 @@ impl Default for Area2D {
     fn default() -> Self {
         Self {
             name: "Area2D".into(),
+            visible: true,
             transform: Transform2D::IDENTITY,
             collision_layer: 1,
             collision_mask: 1,
@@ -259,7 +321,11 @@ impl Area2D {
     }
 }
 
-impl Node for Area2D {}
+impl Node for Area2D {
+    fn visible(&self) -> bool {
+        self.visible
+    }
+}
 collision_object!(Area2D);
 
 /// A body that does not move by itself: walls, floors, crates. Its
@@ -272,6 +338,10 @@ pub struct StaticBody2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// Off: hidden with everything under it, in the game and the editor.
+    /// It still runs, moves and collides.
+    #[export]
+    pub visible: bool,
     #[export]
     pub collision_layer: u32,
     #[export]
@@ -282,6 +352,7 @@ impl Default for StaticBody2D {
     fn default() -> Self {
         Self {
             name: "StaticBody2D".into(),
+            visible: true,
             transform: Transform2D::IDENTITY,
             collision_layer: 1,
             collision_mask: 0,
@@ -311,7 +382,11 @@ impl StaticBody2D {
     }
 }
 
-impl Node for StaticBody2D {}
+impl Node for StaticBody2D {
+    fn visible(&self) -> bool {
+        self.visible
+    }
+}
 collision_object!(StaticBody2D);
 
 /// One surface a [`KinematicBody2D`] met in its last `move_and_slide`:
@@ -344,17 +419,26 @@ pub struct KinematicBody2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
+    /// Off: hidden with everything under it, in the game and the editor.
+    /// It still runs, moves and collides.
+    #[export]
+    pub visible: bool,
     #[export]
     pub collision_layer: u32,
     #[export]
     pub collision_mask: u32,
+    /// How it moves, in pixels a second. Call move_and_slide each physics step
+    /// to move by it.
     #[export]
     pub velocity: Vec2,
+    /// Which way is up, to tell floors from walls and ceilings. (0, -1) is up
+    /// the screen.
     #[export]
     pub up_direction: Vec2,
-    /// Degrees.
+    /// How steep a slope can be and still count as a floor, in degrees from up.
     #[export]
     pub floor_max_angle: f32,
+    /// How many surfaces it may slide along in one move. 4 is plenty.
     #[export]
     pub max_slides: u32,
     pub(crate) on_floor: bool,
@@ -368,6 +452,7 @@ impl Default for KinematicBody2D {
     fn default() -> Self {
         Self {
             name: "KinematicBody2D".into(),
+            visible: true,
             transform: Transform2D::IDENTITY,
             collision_layer: 1,
             collision_mask: 1,
@@ -432,7 +517,11 @@ impl KinematicBody2D {
     }
 }
 
-impl Node for KinematicBody2D {}
+impl Node for KinematicBody2D {
+    fn visible(&self) -> bool {
+        self.visible
+    }
+}
 collision_object!(KinematicBody2D);
 
 /// What a shape's parent is to the physics step.

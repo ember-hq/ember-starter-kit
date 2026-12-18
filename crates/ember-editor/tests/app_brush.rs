@@ -1,7 +1,7 @@
 //! ADR-055 in the editor window, headless: with a `TileMap`
 //! selected, the palette shows its tiles, a drag on the preview paints
 //! one stroke (one undo step), right-drag erases, Pick picks, and
-//! Escape turns the brush off before it means quit. The palette takes
+//! Escape turns the brush off, and never quits. The palette takes
 //! its strip from the preview instead of covering the scene. With an
 //! autotile rule on the map's tile set (ADR-079), the Terrain switch
 //! paints and erases terrain: each cell takes the tile its neighbours
@@ -259,7 +259,7 @@ fn pick_takes_the_cell_tile_then_paints() {
 }
 
 #[test]
-fn escape_turns_the_brush_off_before_quitting() {
+fn escape_turns_the_brush_off_and_never_quits() {
     let mut e = editor();
     select_board(&mut e);
     press(&mut e, Key::B);
@@ -271,7 +271,7 @@ fn escape_turns_the_brush_off_before_quitting() {
         preview_camera(None, &EditorLayout::default()).world_to_screen(Vec2::new(300.0, 300.0)),
     );
     assert_eq!(app(&e).selected, None);
-    assert!(!press(&mut e, Key::Escape), "clean document: Escape quits");
+    assert!(press(&mut e, Key::Escape), "Escape never quits");
 }
 
 #[test]

@@ -28,6 +28,8 @@ pub enum AssetError {
     NeedsAudio(String),
     /// A server call failed.
     Server(String),
+    /// A shader that does not parse or compile: `path:line: message`.
+    Shader(String),
 }
 
 impl fmt::Display for AssetError {
@@ -45,6 +47,7 @@ impl fmt::Display for AssetError {
             Self::NeedsRenderer(p) => write!(f, "asset `{p}` needs a RenderingServer"),
             Self::NeedsAudio(p) => write!(f, "asset `{p}` needs an AudioServer"),
             Self::Server(m) => write!(f, "server error: {m}"),
+            Self::Shader(m) => write!(f, "{m}"),
         }
     }
 }

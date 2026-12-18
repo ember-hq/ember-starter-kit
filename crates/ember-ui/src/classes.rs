@@ -1,8 +1,8 @@
 //! The UI classes scenes can use (v0.3 U4).
 
 use crate::{
-    Button, HBox, Image, Label, Panel, ProgressBar, ScrollContainer, Stretch, TextEdit, TextInput,
-    UiRoot, VBox,
+    Button, HBox, Image, Label, OptionButton, Panel, ProgressBar, ScrollContainer, Stretch,
+    TextEdit, TextInput, UiRoot, VBox,
 };
 use ember_core::ClassDB;
 use ember_scene::{ClassDbNodes, Node, NodeGroup};
@@ -17,6 +17,7 @@ pub const UI_CLASSES: &[&str] = &[
     "ScrollContainer",
     "Label",
     "Button",
+    "OptionButton",
     "Image",
     "ProgressBar",
     "TextInput",
@@ -47,6 +48,7 @@ pub fn register_classes(classes: &mut ClassDB) {
     add::<ScrollContainer>(classes);
     add::<Label>(classes);
     add::<Button>(classes);
+    add::<OptionButton>(classes);
     add::<Image>(classes);
     add::<ProgressBar>(classes);
     add::<TextInput>(classes);

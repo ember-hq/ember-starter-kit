@@ -1,13 +1,13 @@
 //! The menu bar (ADR-061): dropdowns that run editor commands, the
 //! scrim that keeps a click outside from reaching the panels, Escape,
-//! and the F2 / A shortcuts.
+//! and the F2 shortcut (Ctrl+A is in `app_add_node.rs`).
 
 mod nodes;
 
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Inspector, MenuBar, Outline, Toolbar, build_tree, panel};
+use ember_editor::app::{EditorApp, Inspector, MenuBar, Outline, UnsavedAlert, build_tree, panel};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -197,12 +197,46 @@ fn a_click_outside_closes_the_menu_without_reaching_the_panels() {
 }
 
 #[test]
-fn escape_closes_an_open_menu_before_it_means_quit() {
+fn escape_closes_an_open_menu_and_never_quits() {
     let mut e = editor_at(&scratch());
     open_menu(&mut e, "Node");
     assert!(chord(&mut e, &[], Key::Escape), "still running");
     assert_eq!(menu(&e).open, None);
-    assert!(!chord(&mut e, &[], Key::Escape), "a clean document quits");
+    assert!(chord(&mut e, &[], Key::Escape), "Escape never quits");
+}
+
+#[test]
+fn command_q_quits_a_clean_document() {
+    let mut e = editor_at(&scratch());
+    assert!(!chord(&mut e, &[Key::LeftSuper], Key::Q), "Cmd+Q quits");
+    let mut e = editor_at(&scratch());
+    assert!(!chord(&mut e, &[Key::LeftControl], Key::Q), "Ctrl+Q quits");
+}
+
+#[test]
+fn the_file_menu_rows_and_separators_fill_the_dropdown() {
+    let mut e = editor_at(&scratch());
+    open_menu(&mut e, "File");
+    let m = menu(&e);
+    let panel = m.menus[0].panel;
+    let pr = e
+        .tree
+        .get(panel)
+        .and_then(|n| n.as_any().downcast_ref::<Panel>())
+        .unwrap()
+        .rect();
+    for &(b, _) in &m.menus[0].items {
+        let r = e
+            .tree
+            .get(b)
+            .and_then(|n| n.as_any().downcast_ref::<Button>())
+            .unwrap()
+            .rect();
+        assert!(
+            (r.x + r.w - (pr.x + pr.w - 4.0)).abs() < 0.5,
+            "a row ends at the dropdown's padding: {r:?} in {pr:?}"
+        );
+    }
 }
 
 #[test]
@@ -213,9 +247,9 @@ fn file_quit_asks_first_with_unsaved_changes() {
     open_menu(&mut e, "File");
     let quit = item(&e, "File", "Quit");
     assert!(click_button(&mut e, quit));
-    let dialog = panel::<Toolbar>(&e.tree).unwrap().dialog;
-    assert!(e.tree.get(dialog).unwrap().visible(), "the dialog asks");
-    let cancel = panel::<Toolbar>(&e.tree).unwrap().cancel_quit;
+    let dialog = panel::<UnsavedAlert>(&e.tree).unwrap().alert.scrim;
+    assert!(e.tree.get(dialog).unwrap().visible(), "the alert asks");
+    let cancel = panel::<UnsavedAlert>(&e.tree).unwrap().alert.cancel;
     assert!(click_button(&mut e, cancel));
     assert!(!e.tree.get(dialog).unwrap().visible());
 }
@@ -227,15 +261,6 @@ fn f2_puts_the_keyboard_in_the_name_field() {
     chord(&mut e, &[], Key::F2);
     let field = panel::<Inspector>(&e.tree).unwrap().name_input;
     assert_eq!(focused(&e), Some(field));
-}
-
-#[test]
-fn a_opens_the_add_node_tab() {
-    let mut e = editor_at(&scratch());
-    chord(&mut e, &[], Key::A);
-    let dock = panel::<Outline>(&e.tree).unwrap().clone();
-    assert!(dock.is_library_open());
-    assert!(e.tree.get(dock.library).unwrap().visible());
 }
 
 #[test]

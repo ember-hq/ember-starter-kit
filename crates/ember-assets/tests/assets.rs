@@ -16,6 +16,9 @@ fn root() -> PathBuf {
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
+    // Process ids come back: an older run may have left this very folder,
+    // with its `uid_registry.ron`. Start empty.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("sprites")).unwrap();
     std::fs::write(dir.join("sprites/pixel.png"), PIXEL).unwrap();
     std::fs::write(dir.join("data.ron"), "(speed: 4.5)").unwrap();
@@ -128,6 +131,38 @@ fn uid_registry_survives_a_restart() {
         Err(AssetError::UnknownUid(_))
     ));
     assert!(Uid::parse("nope").is_err());
+}
+
+#[test]
+fn a_read_only_server_keeps_new_uids_in_memory() {
+    let dir = root();
+    let server = AssetServer::new(&dir).unwrap().read_only();
+    assert!(server.is_read_only());
+    let mut r = MockRenderer::new();
+    let h = server.load::<RonAsset<Stats>>("data.ron").unwrap();
+    server.texture("sprites/pixel.png", &mut r).unwrap();
+    assert_eq!(server.uid_of("data.ron").as_ref(), Some(h.uid()));
+    assert_eq!(
+        server
+            .load_by_uid::<RonAsset<Stats>>(h.uid())
+            .unwrap()
+            .uid(),
+        h.uid()
+    );
+    assert!(!dir.join("uid_registry.ron").exists());
+    // A uid already written is read as before, and the file stays.
+    let writer = AssetServer::new(&dir).unwrap();
+    let known = writer
+        .load::<RonAsset<Stats>>("data.ron")
+        .unwrap()
+        .uid()
+        .clone();
+    let before = std::fs::read(dir.join("uid_registry.ron")).unwrap();
+    let server = AssetServer::new(&dir).unwrap().read_only();
+    assert_eq!(server.uid_of("data.ron"), Some(known));
+    server.texture("sprites/pixel.png", &mut r).unwrap();
+    assert!(server.uid_of("sprites/pixel.png").is_some());
+    assert_eq!(std::fs::read(dir.join("uid_registry.ron")).unwrap(), before);
 }
 
 #[test]

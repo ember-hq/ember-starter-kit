@@ -40,7 +40,7 @@ use ember_servers::{AudioServer, RenderingServer};
 
 pub use ember_assets::project::{
     DirSource, MemorySource, PROJECT_FILE, PROJECT_INDEX, Project, ProjectWindow, index_files,
-    parse_index,
+    parse_index, shipped_files,
 };
 
 /// Why a project could not be loaded.
@@ -91,6 +91,10 @@ pub struct LoadedProject {
     /// for the project's slug (`Storage::for_game`). Tests and tools give
     /// a folder of their own with [`with_storage`](Self::with_storage).
     pub storage: Option<ember_assets::storage::Storage>,
+    /// The dev console over the game (v0.4 D2, ADR-098): on for a dev
+    /// run ([`ProjectRun::dev_run`]) or when `game.eproject` says
+    /// `dev_console: true`; off in an export otherwise.
+    pub dev_console: bool,
 }
 
 impl LoadedProject {
@@ -104,12 +108,28 @@ impl LoadedProject {
         assets: Option<&AssetServer>,
         register: impl FnOnce(&mut ClassDB),
     ) -> Result<Self, ProjectError> {
+        Self::load_from(source, assets, register, None)
+    }
+
+    /// [`load`](Self::load), the root built from `first` (a scene path
+    /// in the project) instead of the main scene when given: the
+    /// editor's "Play this scene" in a window (v0.4 D7.6).
+    pub fn load_from(
+        source: &dyn ProjectSource,
+        assets: Option<&AssetServer>,
+        register: impl FnOnce(&mut ClassDB),
+        first: Option<&str>,
+    ) -> Result<Self, ProjectError> {
         let OpenProject {
             project,
             main_scene,
             actions,
             icon,
         } = ember_assets::project::Project::open(source)?;
+        let (scene_path, main_scene) = match first {
+            Some(path) => (path.to_string(), source.read_text(path)?),
+            None => (project.main_scene.clone(), main_scene),
+        };
         let actions = actions
             .map(|text| ActionMap::from_ron(&text))
             .transpose()
@@ -123,21 +143,22 @@ impl LoadedProject {
         ember_ui::register_classes(&mut classes);
 
         let scene = PackedScene::from_ron(&main_scene)
-            .map_err(|e| ProjectError::Scene(with_path(&project.main_scene, e)))?;
+            .map_err(|e| ProjectError::Scene(with_path(&scene_path, e)))?;
         let mut tree = NodeTree::new();
         let root = match assets {
             Some(assets) => scene.instantiate_with(&classes, assets, &mut tree),
             None => scene.instantiate(&classes, &mut tree),
         }
-        .map_err(|e| ProjectError::Scene(with_path(&project.main_scene, e)))?;
+        .map_err(|e| ProjectError::Scene(with_path(&scene_path, e)))?;
         if let Some(assets) = assets {
             for failed in attach_resources(&mut tree, root, assets) {
-                eprintln!("⚠️  {}: {failed}", project.main_scene);
+                ember_core::log_warn!("⚠️  {}: {failed}", scene_path);
             }
         }
         tree.set_root(root);
 
         Ok(Self {
+            dev_console: project.dev_console,
             project,
             classes: Arc::new(classes),
             tree,
@@ -152,7 +173,8 @@ impl LoadedProject {
         let w = &self.project.window;
         let mut config = WindowConfig::new(self.project.title(), w.width as i32, w.height as i32)
             .resizable(w.resizable)
-            .high_dpi(w.high_dpi);
+            .high_dpi(w.high_dpi)
+            .fullscreen(w.fullscreen);
         if let Some(icon) = &self.icon {
             config = config.with_icon(window_icon(icon));
         }
@@ -181,6 +203,9 @@ impl LoadedProject {
         }
         if w.virtual_resolution.is_some() {
             game.with_virtual_resolution(vw, vh)
+                .with_canvas_fit(w.fit)
+                .with_sharp_pixels(w.sharp_pixels)
+                .with_backdrop(w.backdrop.as_deref())
         } else {
             game.with_viewport_following_window()
         }
@@ -220,9 +245,11 @@ impl LoadedProject {
             .tree
             .iter()
             .any(|(id, _)| self.tree.script(id).is_some());
+        let dev_console = self.dev_console;
         let game = self
             .scene_loop(rendering, audio)
-            .with_assets(assets.clone());
+            .with_assets(assets.clone())
+            .with_dev_console(dev_console);
         attach_scripts(game, scripted, classes, assets, storage)
     }
 }
@@ -239,7 +266,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     match ember_script::LuaHost::with_assets(assets) {
         Ok(host) => game.with_scripts(Box::new(host.with_classes(classes).with_storage(storage))),
         Err(e) => {
-            eprintln!("⚠️  scripts cannot run: {e}");
+            ember_core::log_error!("⚠️  scripts cannot run: {e}");
             game
         }
     }
@@ -254,7 +281,7 @@ fn attach_scripts<R: RenderingServer, A: AudioServer>(
     _storage: ember_assets::storage::Storage,
 ) -> SceneLoop<R, A> {
     if scripted {
-        eprintln!(
+        ember_core::log_warn!(
             "⚠️  this project has scripts, but this build has no script support \
              (the `ember` crate's `script` feature): they will not run"
         );
@@ -373,6 +400,8 @@ pub struct ProjectRun {
     origin: Origin,
     classes: Option<ClassHook>,
     tree: Option<TreeHook>,
+    dev: bool,
+    first: Option<String>,
 }
 
 impl ProjectRun {
@@ -400,7 +429,26 @@ impl ProjectRun {
             origin,
             classes: None,
             tree: None,
+            dev: false,
+            first: None,
         }
+    }
+
+    /// Start on `scene` (a path in the project, as `main_scene` is
+    /// written) instead of the main scene. `ember-player <folder>
+    /// --scene <path>` is one: the editor's "Play this scene" in a
+    /// window (v0.4 D7.6).
+    pub fn first_scene(mut self, scene: impl Into<String>) -> Self {
+        self.first = Some(scene.into());
+        self
+    }
+
+    /// A dev run (v0.4 D2): the dev console is on whatever
+    /// `game.eproject` says. `ember-player <folder>` is one; an exported
+    /// game, the web player and an embedded game are not.
+    pub fn dev_run(mut self, dev: bool) -> Self {
+        self.dev = dev;
+        self
     }
 
     /// Register the game's classes, after the built-in ones.
@@ -417,7 +465,10 @@ impl ProjectRun {
 
     /// Load the project and run the hooks. The `AssetServer` over the
     /// project resolves `instance:` entries, scene changes by path, and
-    /// the tile sets and sprite frames nodes name.
+    /// the tile sets and sprite frames nodes name. Playing only reads the
+    /// project: that server is [read-only](AssetServer::read_only), so a
+    /// file seen for the first time gets its uid in memory and the
+    /// folder, which may be an exported game's, is left as it was.
     pub fn load(self) -> Result<(LoadedProject, AssetServer), ProjectError> {
         let register = self.classes;
         let register = |db: &mut ClassDB| {
@@ -427,13 +478,23 @@ impl ProjectRun {
         };
         let (mut loaded, assets) = match &self.origin {
             Origin::Dir(root) => {
-                let assets = AssetServer::new(root)?;
-                let loaded = LoadedProject::load(&DirSource::new(root), Some(&assets), register)?;
+                let assets = AssetServer::new(root)?.read_only();
+                let loaded = LoadedProject::load_from(
+                    &DirSource::new(root),
+                    Some(&assets),
+                    register,
+                    self.first.as_deref(),
+                )?;
                 (loaded, assets)
             }
             Origin::Embedded(files) => {
-                let assets = AssetServer::from_source(files.clone())?;
-                let loaded = LoadedProject::load(files, Some(&assets), register)?;
+                let assets = AssetServer::from_source(files.clone())?.read_only();
+                let loaded = LoadedProject::load_from(
+                    files,
+                    Some(&assets),
+                    register,
+                    self.first.as_deref(),
+                )?;
                 (loaded, assets)
             }
             Origin::Fetched => {
@@ -445,6 +506,7 @@ impl ProjectRun {
         if let Some(setup) = self.tree {
             setup(&mut loaded.tree);
         }
+        loaded.dev_console |= self.dev;
         Ok((loaded, assets))
     }
 
@@ -456,6 +518,7 @@ impl ProjectRun {
             Origin::Embedded(_) => "built into the game".to_string(),
             Origin::Fetched => return self.run_fetched(),
         };
+        let dev = self.dev;
         let (loaded, assets) = match self.load() {
             Ok(ok) => ok,
             Err(e) => {
@@ -469,6 +532,13 @@ impl ProjectRun {
             ember_audio_macroquad::MacroquadAudio::new(),
             assets,
         );
+        // Played from the editor in a window: its Profiler tab follows.
+        #[cfg(not(target_arch = "wasm32"))]
+        if dev && std::env::var_os(crate::profile_pipe::PROFILE_PIPE_ENV).is_some() {
+            let game = crate::profile_pipe::ProfilePipe::over_stdio(game);
+            return ember_render_macroquad::run_window_with(config, game);
+        }
+        let _ = dev;
         ember_render_macroquad::run_window_with(config, game);
     }
 }
@@ -550,6 +620,31 @@ mod tests {
             (config.title.as_str(), config.width, config.height),
             ("Coin Run", 800, 600)
         );
+    }
+
+    #[test]
+    fn another_scene_can_be_the_first_one_and_a_missing_one_is_named() {
+        let src = source(r#"(name: "A", slug: "a", main_scene: "scenes/main.escene")"#).with(
+            "scenes/room.escene",
+            r#"(format: 1, uid: "uid://test_room", nodes: [(name: "Room", class: "Node2D", properties: {})])"#,
+        );
+        let p = LoadedProject::load_from(&src, None, |_| {}, Some("scenes/room.escene")).unwrap();
+        let root = p.tree.root().unwrap();
+        assert_eq!(p.tree.get(root).unwrap().name(), "Room");
+        assert_eq!(
+            p.project.main_scene, "scenes/main.escene",
+            "the project is as written"
+        );
+        let missing = LoadedProject::load_from(&src, None, |_| {}, Some("scenes/nope.escene"));
+        let e = missing.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(e.contains("scenes/nope.escene"), "{e}");
+        // `ProjectRun` reads it the same way.
+        let (loaded, _) = ProjectRun::embedded(src)
+            .first_scene("scenes/room.escene")
+            .load()
+            .unwrap();
+        let root = loaded.tree.root().unwrap();
+        assert_eq!(loaded.tree.get(root).unwrap().name(), "Room");
     }
 
     #[test]

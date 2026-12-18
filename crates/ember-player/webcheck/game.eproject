@@ -1,0 +1,15 @@
+// The web check's game (scripts/web-check.mjs): the v0.4 features a
+// browser must run. Each prints `webcheck:` lines the check reads.
+(
+    format: 1,
+    name: "Ember Web Check",
+    slug: "ember-web-check",
+    version: "0.1.0",
+    window: (
+        width: 960,
+        height: 540,
+        virtual_resolution: Some((320, 180)),
+    ),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)

@@ -29,6 +29,8 @@ pub enum FileKind {
     TileSet,
     Sprites,
     Font,
+    /// A shader, `.eshader` (v0.4 L2): text, opened in the script view.
+    Shader,
     /// `game.eproject`.
     Project,
     /// Other RON: `actions.ron`.
@@ -59,6 +61,7 @@ impl FileKind {
             "etileset" => Self::TileSet,
             "esprites" => Self::Sprites,
             "ttf" | "otf" => Self::Font,
+            "eshader" => Self::Shader,
             "eproject" => Self::Project,
             "ron" => Self::Data,
             _ => return None,
@@ -76,6 +79,7 @@ impl FileKind {
             Self::TileSet => "tiles",
             Self::Sprites => "sprites",
             Self::Font => "font",
+            Self::Shader => "shader",
             Self::Project => "project",
             Self::Data => "data",
         }
@@ -85,7 +89,13 @@ impl FileKind {
     pub fn is_text(self) -> bool {
         matches!(
             self,
-            Self::Scene | Self::Script | Self::TileSet | Self::Sprites | Self::Project | Self::Data
+            Self::Scene
+                | Self::Script
+                | Self::Shader
+                | Self::TileSet
+                | Self::Sprites
+                | Self::Project
+                | Self::Data
         )
     }
 
@@ -335,6 +345,31 @@ impl ProjectFiles {
         let rel = self.free_target(folder, &name)?;
         let text = format!(
             "-- {}: attach it to a node with `script:` in a scene.\n\nfunction ready(self)\nend\n\nfunction process(self, dt)\nend\n",
+            stem(&name)
+        );
+        self.write_new(&rel, text.as_bytes())?;
+        Ok(rel)
+    }
+
+    /// A new shader `name` in `folder` (`.eshader` added), from a short
+    /// template a node can use at once (v0.4 L2). Returns its path.
+    pub fn new_shader(&self, folder: &str, name: &str) -> Result<String, EditorError> {
+        let name = with_extension(name, &["eshader"], "eshader");
+        let rel = self.free_target(folder, &name)?;
+        let text = format!(
+            "// {}: a shader. Give it to a node with `material` in the inspector.
+// Each `uniform` is a parameter, with its default; the inspector shows it.
+// The comment after it is its tooltip; `[min, max]` first gives its range.
+uniform vec4 tint = vec4(1.0, 0.8, 0.4, 1.0); // The colour it leans to
+uniform float amount = 0.5; // [0, 1] How far it leans: 0 not at all, 1 all the way
+
+// The colour of one pixel. pick(UV) is the node's own colour there;
+// TIME is the scene's clock in seconds, SIZE the node's size in pixels.
+vec4 fragment() {{
+    vec4 c = pick(UV);
+    return vec4(mix(c.rgb, tint.rgb, amount), c.a);
+}}
+",
             stem(&name)
         );
         self.write_new(&rel, text.as_bytes())?;
@@ -789,12 +824,12 @@ fn extension(rel: &str) -> Option<String> {
     name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())
 }
 
-fn stem(name: &str) -> &str {
+pub(crate) fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(s, _)| s)
 }
 
 /// A node name from a file stem: `level_one` → `LevelOne`.
-fn node_name(stem: &str) -> String {
+pub(crate) fn node_name(stem: &str) -> String {
     let name: String = stem
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -809,7 +844,7 @@ fn node_name(stem: &str) -> String {
 }
 
 /// The UID a new scene at `rel` gets: its stem and a hash of the path.
-fn scene_uid(rel: &str) -> String {
+pub(crate) fn scene_uid(rel: &str) -> String {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     format!(
         "uid://{}_{:08x}",
@@ -931,6 +966,59 @@ fn copy_all(from: &Path, to: &Path) -> Result<(), EditorError> {
     } else {
         std::fs::copy(from, to).map(|_| ()).map_err(err)
     }
+}
+
+/// A PNG's width and height, read from its header (the first 24
+/// bytes): what the Project tab shows beside an image.
+pub fn png_size(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut head = [0u8; 24];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if &head[..8] != b"\x89PNG\r\n\x1a\n" || &head[12..16] != b"IHDR" {
+        return None;
+    }
+    let word = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+    Some((word(16), word(20)))
+}
+
+/// A sound's length in seconds and its sample rate, from the file's
+/// headers only: a WAV's format chunk, an Ogg Vorbis file's first page
+/// and the granule position of its last page. `None` when it cannot be
+/// told cheaply.
+pub fn sound_info(path: &Path) -> Option<(f32, u32)> {
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    match ext.as_str() {
+        "wav" => {
+            let reader = hound::WavReader::open(path).ok()?;
+            let rate = reader.spec().sample_rate;
+            (rate > 0).then(|| (reader.duration() as f32 / rate as f32, rate))
+        }
+        "ogg" => ogg_info(path),
+        _ => None,
+    }
+}
+
+/// The length and rate of an Ogg Vorbis file: the identification
+/// header gives the rate, the last page's granule position the samples.
+fn ogg_info(path: &Path) -> Option<(f32, u32)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = vec![0u8; 512];
+    let n = file.read(&mut head).ok()?;
+    head.truncate(n);
+    let at = head.windows(7).position(|w| w == b"\x01vorbis")?;
+    // After the tag: version (4 bytes), channels (1), rate (4).
+    let r = head.get(at + 12..at + 16)?;
+    let rate = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
+    let len = file.seek(SeekFrom::End(0)).ok()?;
+    let tail_len = len.min(65_536);
+    file.seek(SeekFrom::Start(len - tail_len)).ok()?;
+    let mut tail = vec![0u8; tail_len as usize];
+    file.read_exact(&mut tail).ok()?;
+    let page = tail.windows(4).rposition(|w| w == b"OggS")?;
+    let g = tail.get(page + 6..page + 14)?;
+    let samples = u64::from_le_bytes([g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7]]);
+    (rate > 0 && samples != u64::MAX).then(|| (samples as f32 / rate as f32, rate))
 }
 
 /// Show `path` in the system's file manager (Finder, Explorer, or the

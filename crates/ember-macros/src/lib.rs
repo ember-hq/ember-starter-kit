@@ -15,7 +15,10 @@
 //!   `set_property` on `NodeName`) that `.escene` files load and the
 //!   scene writer saves. Its type must implement
 //!   `ember_core::VariantValue`. `#[export(skip)]` is the same as no
-//!   attribute (ADR-037).
+//!   attribute (ADR-037). The first paragraph of the field's `///`
+//!   comment is the property's description (`NodeName::property_doc`):
+//!   the inspector's tooltip and `ember-editor classes` show it, so write
+//!   it for the person editing the scene.
 //! - `#[transform]` — a field attribute read by `#[derive(Node)]` on one
 //!   `Transform2D` field: the node gets a place in the hierarchy
 //!   (`NodeName::transform`), saved as `position`, `rotation` and

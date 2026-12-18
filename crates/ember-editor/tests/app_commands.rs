@@ -6,7 +6,9 @@ mod nodes;
 use ember_core::MainLoop;
 use ember_core::math::Rect;
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, Inspector, Outline, Toolbar, build_tree, panel};
+use ember_editor::app::{
+    AddNodeDialog, Alert, EditorApp, Inspector, Outline, Toolbar, UnsavedAlert, build_tree, panel,
+};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{NodeId, SceneLoop};
 use ember_servers::{MockAudio, MockRenderer};
@@ -126,6 +128,11 @@ fn ui(e: &Editor) -> Toolbar {
     panel::<Toolbar>(&e.tree).unwrap().clone()
 }
 
+/// The unsaved-changes alert (D7.7).
+fn alert(e: &Editor) -> Alert {
+    panel::<UnsavedAlert>(&e.tree).unwrap().alert.clone()
+}
+
 #[test]
 fn delete_then_ctrl_z_brings_the_node_back() {
     let mut e = editor_at(&scratch());
@@ -166,25 +173,19 @@ fn add_picks_a_class_and_puts_it_under_the_selection() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Sprite");
     let w = ui(&e);
-    let dock = panel::<Outline>(&e.tree).unwrap().clone();
-    assert!(!e.tree.get(dock.library).unwrap().visible());
     click_button(&mut e, w.add);
-    assert!(
-        e.tree.get(dock.library).unwrap().visible(),
-        "the dock's Add Node tab opens"
+    let dialog = panel::<AddNodeDialog>(&e.tree).unwrap().clone();
+    assert!(dialog.is_open(&e.tree), "the Add Node dialog opens");
+    step(
+        &mut e,
+        Input {
+            chars_typed: "sprite".chars().collect(),
+            ..Input::default()
+        },
     );
-    assert!(!e.tree.get(dock.scene_page).unwrap().visible());
-    let (sprite_button, _) = *dock
-        .class_buttons
-        .iter()
-        .find(|(_, c)| *c == "Sprite")
-        .unwrap();
-    click_button(&mut e, sprite_button);
-    assert!(!e.tree.get(dock.library).unwrap().visible());
-    assert!(
-        e.tree.get(dock.scene_page).unwrap().visible(),
-        "back to the Scene tab"
-    );
+    idle(&mut e);
+    chord(&mut e, &[], Key::Enter);
+    assert!(!dialog.is_open(&e.tree), "Return adds and closes");
     let rows = app(&e).doc.outline();
     // `Sprite` is free among the selected Sprite's children.
     let added = rows
@@ -197,26 +198,65 @@ fn add_picks_a_class_and_puts_it_under_the_selection() {
     assert_eq!(app(&e).selected, None, "an undone add drops the selection");
 }
 
+/// Click the middle of a text field (it takes the keys).
+fn click_field(e: &mut Editor, id: NodeId) {
+    let r = widget::<TextInput>(e, id).rect();
+    let pos = Vec2::new(r.x + r.w * 0.5, r.y + r.h * 0.5);
+    for (pressed, down, released) in [(true, true, false), (false, false, true)] {
+        step(
+            e,
+            Input {
+                mouse_pos: pos,
+                mouse_left_pressed: pressed,
+                mouse_left_down: down,
+                mouse_left_released: released,
+                ..Input::default()
+            },
+        );
+    }
+    idle(e);
+}
+
+fn set_text(e: &mut Editor, id: NodeId, text: &str) {
+    e.tree
+        .get_mut(id)
+        .unwrap()
+        .as_any_mut()
+        .downcast_mut::<TextInput>()
+        .unwrap()
+        .set_text(text);
+}
+
 #[test]
 fn the_name_field_renames_the_selection() {
     let mut e = editor_at(&scratch());
     select(&mut e, "Hitbox");
     let w = panel::<Inspector>(&e.tree).unwrap().clone();
     assert_eq!(widget::<TextInput>(&e, w.name_input).text(), "Hitbox");
-    e.tree
-        .get_mut(w.name_input)
-        .unwrap()
-        .as_any_mut()
-        .downcast_mut::<TextInput>()
-        .unwrap()
-        .set_text("Hurtbox");
-    click_button(&mut e, w.rename);
+    // Enter renames.
+    click_field(&mut e, w.name_input);
+    set_text(&mut e, w.name_input, "Hurtbox");
+    chord(&mut e, &[], Key::Enter);
     assert_eq!(outline_names(&e), ["Player", "Sprite", "Gun", "Hurtbox"]);
     let text = app(&e).doc.to_scene().unwrap().to_ron();
     assert!(
         text.contains(r#"from: "Hurtbox""#),
         "the connection follows"
     );
+    // Escape puts the name back, and does not quit.
+    click_field(&mut e, w.name_input);
+    set_text(&mut e, w.name_input, "Nope");
+    assert!(chord(&mut e, &[], Key::Escape), "Escape is the field's");
+    assert_eq!(widget::<TextInput>(&e, w.name_input).text(), "Hurtbox");
+    assert_eq!(outline_names(&e), ["Player", "Sprite", "Gun", "Hurtbox"]);
+    // Leaving the field renames too.
+    click_field(&mut e, w.name_input);
+    set_text(&mut e, w.name_input, "Shield");
+    let gun = panel::<Outline>(&e.tree).unwrap().rows[2].0;
+    click_button(&mut e, gun);
+    idle(&mut e);
+    assert_eq!(outline_names(&e), ["Player", "Sprite", "Gun", "Shield"]);
+    assert_eq!(app(&e).doc.undo_stack().len(), 2, "one step per rename");
 }
 
 #[test]
@@ -246,15 +286,27 @@ fn closing_with_changes_opens_the_dialog_and_cancel_keeps_editing() {
         close_requested: true,
         ..Input::default()
     };
-    assert!(step(&mut e, close), "the close button only asks");
-    let w = ui(&e);
-    assert!(e.tree.get(w.dialog).unwrap().visible());
+    assert!(step(&mut e, close.clone()), "the close button only asks");
+    let w = alert(&e);
+    assert!(e.tree.get(w.scrim).unwrap().visible());
+    let title = &e.tree.get_as::<Label>(w.title).unwrap().text;
+    assert!(title.starts_with("Save the changes to "), "{title}");
     idle(&mut e);
     assert!(
-        click_button(&mut e, w.cancel_quit),
+        click_button(&mut e, w.cancel),
         "Cancel keeps the editor open"
     );
-    assert!(!e.tree.get(w.dialog).unwrap().visible());
+    assert!(!e.tree.get(w.scrim).unwrap().visible());
+    assert!(app(&e).doc.is_dirty());
+    // Esc answers Cancel too; it never quits.
+    assert!(step(&mut e, close));
+    assert!(chord(&mut e, &[], Key::Escape), "Esc cancels");
+    assert!(!e.tree.get(w.scrim).unwrap().visible());
+    assert!(chord(&mut e, &[], Key::Escape), "Esc never asks");
+    assert!(!e.tree.get(w.scrim).unwrap().visible());
+    assert!(chord(&mut e, &[Key::LeftSuper], Key::Q), "Cmd+Q asks again");
+    assert!(e.tree.get(w.scrim).unwrap().visible());
+    assert!(chord(&mut e, &[], Key::Escape));
     assert!(app(&e).doc.is_dirty());
 }
 
@@ -267,11 +319,42 @@ fn save_and_quit_writes_the_file_then_quits() {
         let b = ui(&e).delete;
         click_button(&mut e, b)
     };
-    chord(&mut e, &[], Key::Escape);
-    let w = ui(&e);
-    assert!(!click_button(&mut e, w.save_quit), "quits");
+    chord(&mut e, &[Key::LeftSuper], Key::Q);
+    let w = alert(&e);
+    assert!(!click_button(&mut e, w.primary), "quits");
     let back = Document::open(&path, nodes::classes()).unwrap();
     assert_eq!(back.outline().len(), 3);
+}
+
+#[test]
+fn return_in_the_alert_saves_and_quits() {
+    let path = scratch();
+    let mut e = editor_at(&path);
+    select(&mut e, "Hitbox");
+    {
+        let b = ui(&e).delete;
+        click_button(&mut e, b)
+    };
+    chord(&mut e, &[Key::LeftSuper], Key::Q);
+    assert!(e.tree.get(alert(&e).scrim).unwrap().visible());
+    assert!(!chord(&mut e, &[], Key::Enter), "Return is Save");
+    let back = Document::open(&path, nodes::classes()).unwrap();
+    assert_eq!(back.outline().len(), 3);
+}
+
+#[test]
+fn command_backspace_in_the_alert_quits_without_saving() {
+    let path = scratch();
+    let before = std::fs::read(&path).unwrap();
+    let mut e = editor_at(&path);
+    select(&mut e, "Hitbox");
+    {
+        let b = ui(&e).delete;
+        click_button(&mut e, b)
+    };
+    chord(&mut e, &[Key::LeftSuper], Key::Q);
+    assert!(!chord(&mut e, &[Key::LeftSuper], Key::Backspace));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
 #[test]
@@ -284,9 +367,9 @@ fn quit_without_saving_leaves_the_file() {
         let b = ui(&e).delete;
         click_button(&mut e, b)
     };
-    chord(&mut e, &[], Key::Escape);
+    chord(&mut e, &[Key::LeftSuper], Key::Q);
     assert!(!{
-        let b = ui(&e).discard_quit;
+        let b = alert(&e).danger;
         click_button(&mut e, b)
     });
     assert_eq!(std::fs::read(&path).unwrap(), before);

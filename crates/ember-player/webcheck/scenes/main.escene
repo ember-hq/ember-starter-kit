@@ -1,0 +1,118 @@
+(
+    format: 1,
+    uid: "uid://ember_web_check_main",
+    nodes: [
+        (
+            name: "Check",
+            class: "Node2D",
+            script: "scripts/check.luau",
+        ),
+        (
+            name: "Floor",
+            class: "Shape2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.75, 0.72, 0.65, 1.0),
+                "position": Vec2(160.0, 90.0),
+                "size": Vec2(320.0, 180.0),
+            },
+        ),
+        (
+            name: "Wall",
+            class: "TileMap",
+            parent: ".",
+            properties: {
+                "cell_size": Vec2(10.0, 10.0),
+                "collision_layer": Int(1),
+                "position": Vec2(100.0, 50.0),
+                "rows": Array([
+                    String("#"),
+                    String("#"),
+                    String("#"),
+                    String("#"),
+                ]),
+                "tile_set": String("tiles/walls.etileset"),
+            },
+        ),
+        (
+            name: "Box",
+            class: "Shape2D",
+            parent: ".",
+            script: "scripts/mover.luau",
+            properties: {
+                "casts_shadow": Bool(true),
+                "color": Color(0.3, 0.3, 0.8, 1.0),
+                "position": Vec2(220.0, 70.0),
+                "size": Vec2(8.0, 30.0),
+            },
+        ),
+        (
+            name: "Water",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "material": String("water"),
+                "position": Vec2(60.0, 140.0),
+                "scale": Vec2(3.0, 3.0),
+                "texture": String("art/flame.png"),
+            },
+        ),
+        (
+            name: "Tinted",
+            class: "Sprite",
+            parent: ".",
+            properties: {
+                "filter": String("Nearest"),
+                "material": String("shaders/tint.eshader"),
+                "material_params": Map({
+                    "speed": Float(4.0),
+                }),
+                "position": Vec2(260.0, 140.0),
+                "scale": Vec2(3.0, 3.0),
+                "texture": String("art/flame.png"),
+            },
+        ),
+        (
+            name: "Dark",
+            class: "Darkness2D",
+            parent: ".",
+            properties: {
+                "color": Color(0.1, 0.1, 0.18, 1.0),
+            },
+        ),
+        (
+            name: "Lamp",
+            class: "Light2D",
+            parent: ".",
+            properties: {
+                "color": Color(1.0, 0.85, 0.6, 1.0),
+                "energy": Float(1.5),
+                "position": Vec2(160.0, 80.0),
+                "radius": Float(150.0),
+                "shadows": Bool(true),
+            },
+        ),
+        (
+            name: "Runs",
+            class: "Label2D",
+            parent: ".",
+            properties: {
+                "align": String("Center"),
+                "color": Color(1.0, 1.0, 1.0, 1.0),
+                "font_size": Float(10.0),
+                "position": Vec2(160.0, 20.0),
+                "text": String("run ?"),
+                "z": Int(60),
+            },
+        ),
+        (
+            name: "Screen",
+            class: "ScreenEffect",
+            parent: ".",
+            properties: {
+                "material": String("crt"),
+            },
+        ),
+    ],
+)

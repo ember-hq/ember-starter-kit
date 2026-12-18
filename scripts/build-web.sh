@@ -19,6 +19,10 @@
 #   index.html         games/<crate>/web/index.html
 #   mq_js_bundle.js    the macroquad JS glue for the version in Cargo.lock
 #   ember_storage.js   crates/ember-assets/web/ember_storage.js (localStorage plugin)
+#   ember_platform.js  crates/ember-render/macroquad/web/ember_platform.js
+#                      (fullscreen and the clipboard, ADR-093). A shell that
+#                      does not load it gets the line added after
+#                      ember_storage.js in the copy: pages from v0.3 keep working.
 #   wasi_shim.js       crates/ember-script/web/wasi_shim.js, for a crate that
 #                      runs Luau scripts (ADR-068): it is then built with the
 #                      WASI SDK (crates/ember-script/web/wasi-env.sh;
@@ -67,6 +71,7 @@ done
 [ -n "$OUT" ] || OUT="$CRATE_DIR/dist/web"
 SHELL_HTML="$CRATE_DIR/web/index.html"
 PLUGIN="$WORKSPACE_DIR/crates/ember-assets/web/ember_storage.js"
+PLATFORM="$WORKSPACE_DIR/crates/ember-render/macroquad/web/ember_platform.js"
 WASM_SRC="$WORKSPACE_DIR/target/$TARGET/release/$CRATE.wasm"
 
 [ -f "$CRATE_DIR/Cargo.toml" ] || { echo "ERROR: no crate at $CRATE_DIR"; exit 1; }
@@ -156,10 +161,24 @@ else
         exit 1
     fi
 fi
+# The bundle's quad_net plugin (macroquad 0.4.16 at least) assigns an
+# undeclared `register_plugin` in strict mode, so every page logged
+# "ReferenceError: register_plugin is not defined". Declaring it in the
+# copy fixes that; a bundle without the line is left as it is.
+sed -i.orig 's/}register_plugin=function(e){e\.env\.ws_connect/}var register_plugin;register_plugin=function(e){e.env.ws_connect/' \
+    "$OUT/mq_js_bundle.js" && rm -f "$OUT/mq_js_bundle.js.orig"
 
-# ─── 5. HTML shell, storage plugin, extra files ───
+# ─── 5. HTML shell, plugins, extra files ───
 cp "$SHELL_HTML" "$OUT/index.html"
 cp "$PLUGIN" "$OUT/ember_storage.js"
+cp "$PLATFORM" "$OUT/ember_platform.js"
+if ! grep -q 'src="ember_platform.js"' "$OUT/index.html"; then
+    # Every game imports it now (ADR-093): a v0.3 shell gets the line.
+    awk '{ print } /src="ember_storage.js"/ && !done {
+        match($0, /^[ \t]*/); print substr($0, 1, RLENGTH) "<script src=\"ember_platform.js\"></script>"; done = 1 }' \
+        "$OUT/index.html" > "$OUT/index.html.tmp" && mv "$OUT/index.html.tmp" "$OUT/index.html"
+    echo "→ index.html: added ember_platform.js after ember_storage.js"
+fi
 if [ "$SCRIPTED" = 1 ]; then
     cp "$WORKSPACE_DIR/crates/ember-script/web/wasi_shim.js" "$OUT/wasi_shim.js"
 fi

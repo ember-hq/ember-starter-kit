@@ -56,6 +56,37 @@ pub struct Project {
     /// The window icon (`.png`), if any.
     #[serde(default)]
     pub icon: Option<String>,
+    /// What an export copies (v0.4).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub export: ProjectExport,
+    /// The dev console (v0.4 D2) in exports too: the key under Escape
+    /// (or F1) opens it over the game. Off by default; a run from a
+    /// folder (`ember-player <folder>`) has it either way.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub dev_console: bool,
+}
+
+/// What the editor's Export copies of the game: every file of its folder
+/// but hidden ones, earlier exports, `tools/`, and what `leave_out`
+/// names. `export: (leave_out: ["vault", "scripts/dev"])` keeps notes and
+/// a dev menu beside the game without ever shipping them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectExport {
+    /// Paths from the folder: a file (`README.md`), or a folder and all
+    /// under it (`vault`; a last `/` changes nothing).
+    pub leave_out: Vec<String>,
+}
+
+impl ProjectExport {
+    /// Whether the project path `path` stays out of an export.
+    pub fn leaves_out(&self, path: &str) -> bool {
+        self.leave_out.iter().any(|out| {
+            let out = out.trim_end_matches('/');
+            path.strip_prefix(out)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+    }
 }
 
 /// How the game's window opens.
@@ -70,6 +101,59 @@ pub struct ProjectWindow {
     pub virtual_resolution: Option<(u32, u32)>,
     pub high_dpi: bool,
     pub resizable: bool,
+    /// Draw the canvas at one pixel per unit, then grow it with every
+    /// pixel sharp: pixel art (v0.4 L1). Needs a `virtual_resolution`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub sharp_pixels: bool,
+    /// What a window of another shape shows (v0.4 H2). Needs a
+    /// `virtual_resolution`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fit: CanvasFit,
+    /// A picture behind the canvas, filling the window: what the bars
+    /// show instead of black (v0.4 H2).
+    #[serde(skip_serializing_if = "is_default")]
+    pub backdrop: Option<String>,
+    /// Open fullscreen on the desktop (ADR-093). The web starts in the
+    /// page; a script can still ask for fullscreen there.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fullscreen: bool,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// How a canvas meets a window of another shape (v0.4 H2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CanvasFit {
+    /// The canvas as it is, with bars beside or above it.
+    #[default]
+    Bars,
+    /// More of the game above and below in a taller window (phones).
+    Taller,
+    /// More of the game at the sides in a wider window.
+    Wider,
+    /// Both: never bars.
+    Both,
+}
+
+impl CanvasFit {
+    pub const ALL: [Self; 4] = [Self::Bars, Self::Taller, Self::Wider, Self::Both];
+
+    /// The canvas, in whole units, for a window of this size: `base`, or
+    /// more of it where this allows. `(width, height)`.
+    pub fn canvas(self, base: (f32, f32), window: (f32, f32)) -> (f32, f32) {
+        let (w, h) = base;
+        if w <= 0.0 || h <= 0.0 || window.0 <= 0.0 || window.1 <= 0.0 {
+            return base;
+        }
+        let (tall, wide) = (w * window.1 / window.0, h * window.0 / window.1);
+        match self {
+            Self::Taller | Self::Both if tall > h => (w, tall.round()),
+            Self::Wider | Self::Both if wide > w => (wide.round(), h),
+            _ => base,
+        }
+    }
 }
 
 impl Default for ProjectWindow {
@@ -81,6 +165,10 @@ impl Default for ProjectWindow {
             virtual_resolution: None,
             high_dpi: false,
             resizable: true,
+            sharp_pixels: false,
+            fit: CanvasFit::Bars,
+            backdrop: None,
+            fullscreen: false,
         }
     }
 }
@@ -106,6 +194,8 @@ impl Project {
             main_scene: main_scene.into(),
             actions: None,
             icon: None,
+            export: ProjectExport::default(),
+            dev_console: false,
         }
     }
 
@@ -169,6 +259,29 @@ impl Project {
         if let Some(p) = &self.icon {
             check_path("icon", p, "png")?;
         }
+        if let Some(p) = &self.window.backdrop {
+            check_path("backdrop", p, "png")?;
+        }
+        for out in &self.export.leave_out {
+            check_leave_out(out)?;
+        }
+        for (field, path) in [
+            ("main_scene", Some(&self.main_scene)),
+            ("actions", self.actions.as_ref()),
+        ] {
+            if let Some(path) = path
+                && self.export.leaves_out(path)
+            {
+                return bad(format!(
+                    "`leave_out` leaves out `{field}` {path:?}: the exported game needs it"
+                ));
+            }
+        }
+        if self.export.leaves_out(PROJECT_FILE) {
+            return bad(format!(
+                "`leave_out` leaves out {PROJECT_FILE}: the exported game needs it"
+            ));
+        }
         Ok(())
     }
 
@@ -202,6 +315,19 @@ fn is_slug(s: &str) -> bool {
         && !s.ends_with('-')
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A `leave_out` entry: a relative path with `/`, perhaps ending in `/`.
+fn check_leave_out(out: &str) -> Result<(), AssetError> {
+    let path = out.strip_suffix('/').unwrap_or(out);
+    let key = normalize(path).ok().filter(|k| k == path && !k.is_empty());
+    if key.is_none() || path.contains('\\') {
+        return Err(AssetError::Parse(format!(
+            "{PROJECT_FILE}: `leave_out` {out:?} must be a path from the game's folder, \
+             with `/` and no `.` or `..`"
+        )));
+    }
+    Ok(())
 }
 
 fn check_path(field: &str, path: &str, ext: &str) -> Result<(), AssetError> {
@@ -265,6 +391,25 @@ pub fn index_files(root: &Path) -> Result<Vec<String>, AssetError> {
     walk(root, root, &mut out)?;
     out.sort();
     Ok(out)
+}
+
+/// Folders a build of a game never ships: earlier exports and builds,
+/// the game's editor tools, Rust and Node outputs.
+pub const NOT_SHIPPED: [&str; 5] = ["export/", "dist/", "target/", "tools/", "node_modules/"];
+
+/// The files a build of the game in `root` ships (the editor's Export,
+/// `ember-player --index`, so `scripts/build-player-web.sh`): its
+/// [`index_files`] without the [`NOT_SHIPPED`] folders and what its
+/// project file's `export: (leave_out: [...])` names.
+pub fn shipped_files(root: &Path) -> Result<Vec<String>, AssetError> {
+    let file = root.join(PROJECT_FILE);
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| AssetError::Io(format!("{}: {e}", file.display())))?;
+    let game = Project::from_ron(&text)?;
+    Ok(index_files(root)?
+        .into_iter()
+        .filter(|f| !NOT_SHIPPED.iter().any(|dir| f.starts_with(dir)) && !game.export.leaves_out(f))
+        .collect())
 }
 
 /// The paths in an index's text: one per line, blank lines and `#`
@@ -394,6 +539,58 @@ mod tests {
         r#"(name: "Coin Run", slug: "coin-run", main_scene: "scenes/main.escene")"#;
 
     #[test]
+    fn leave_out_names_files_and_folders() {
+        let p = Project::from_ron(
+            r#"(name: "A", slug: "a", main_scene: "scenes/main.escene",
+                export: (leave_out: ["vault", "scripts/dev/", "README.md"]))"#,
+        )
+        .unwrap();
+        for out in [
+            "vault",
+            "vault/Home.md",
+            "scripts/dev/menu.luau",
+            "README.md",
+        ] {
+            assert!(p.export.leaves_out(out), "{out}");
+        }
+        for kept in [
+            "vaults/a.md",
+            "scripts/devices.luau",
+            "scripts/dev.luau",
+            "README.md.bak",
+        ] {
+            assert!(!p.export.leaves_out(kept), "{kept}");
+        }
+        let back = Project::from_ron(&p.to_ron()).unwrap();
+        assert_eq!(back, p, "it survives a round trip");
+        assert!(
+            !Project::from_ron(MINIMAL)
+                .unwrap()
+                .to_ron()
+                .contains("export"),
+            "a project with nothing left out writes no `export`"
+        );
+    }
+
+    #[test]
+    fn leave_out_never_takes_what_the_game_needs() {
+        for bad in [
+            r#"["scenes"]"#,
+            r#"["scenes/main.escene"]"#,
+            r#"["game.eproject"]"#,
+            r#"["../elsewhere"]"#,
+            r#"["/abs"]"#,
+            r#"[""]"#,
+            r#"["a/./b"]"#,
+        ] {
+            let text = format!(
+                r#"(name: "A", slug: "a", main_scene: "scenes/main.escene", export: (leave_out: {bad}))"#
+            );
+            assert!(Project::from_ron(&text).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_minimal_file_gets_the_defaults() {
         let p = Project::from_ron(MINIMAL).unwrap();
         assert_eq!(
@@ -414,12 +611,39 @@ mod tests {
             virtual_resolution: Some((960, 640)),
             high_dpi: true,
             resizable: false,
+            sharp_pixels: true,
+            fit: CanvasFit::Taller,
+            backdrop: Some("assets/sides.png".into()),
+            fullscreen: true,
         };
         p.actions = Some("actions.ron".into());
         p.icon = Some("assets/icon.png".into());
         let text = p.to_ron();
         assert!(!text.contains('\r'));
         assert_eq!(Project::from_ron(&text).unwrap(), p);
+    }
+
+    #[test]
+    fn a_v03_window_is_written_as_before() {
+        let text = Project::from_ron(MINIMAL).unwrap().to_ron();
+        assert!(
+            !text.contains("sharp_pixels")
+                && !text.contains("fit")
+                && !text.contains("backdrop")
+                && !text.contains("fullscreen")
+        );
+    }
+
+    #[test]
+    fn a_canvas_grows_only_the_way_its_fit_allows() {
+        let base = (270.0, 480.0);
+        let (phone, desk) = ((390.0, 844.0), (1280.0, 720.0));
+        assert_eq!(CanvasFit::Bars.canvas(base, phone), base);
+        assert_eq!(CanvasFit::Taller.canvas(base, phone), (270.0, 584.0));
+        assert_eq!(CanvasFit::Taller.canvas(base, desk), base);
+        assert_eq!(CanvasFit::Wider.canvas(base, desk), (853.0, 480.0));
+        assert_eq!(CanvasFit::Wider.canvas(base, phone), base);
+        assert_eq!(CanvasFit::Both.canvas(base, phone), (270.0, 584.0));
     }
 
     #[test]
@@ -528,6 +752,40 @@ mod tests {
         assert_eq!(parse_index(&text).unwrap(), files);
         assert!(parse_index("../secret").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A web build listed `export/` too, so it shipped the desktop
+    /// export's binary and the files `leave_out` keeps home.
+    #[test]
+    fn a_build_ships_no_exports_tools_or_left_out_files() {
+        let dir = std::env::temp_dir().join(format!("ember-shipped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["scenes", "export/desktop/g", "tools", "notes", "dist/web"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(
+            dir.join(PROJECT_FILE),
+            r#"(name: "G", slug: "g", main_scene: "scenes/main.escene",
+                export: (leave_out: ["notes", "README.md"]))"#,
+        )
+        .unwrap();
+        for f in [
+            "scenes/main.escene",
+            "export/desktop/g/g",
+            "tools/make.luau",
+            "notes/plan.md",
+            "dist/web/index.html",
+            "README.md",
+            "exported.txt",
+        ] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        assert_eq!(
+            shipped_files(&dir).unwrap(),
+            ["exported.txt", PROJECT_FILE, "scenes/main.escene"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(shipped_files(&dir).is_err(), "no project file");
     }
 
     #[test]

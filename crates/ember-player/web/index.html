@@ -61,13 +61,27 @@
         <h2>Sorry, this browser cannot run this game.</h2>
         <p>It needs WebGL. Try a recent version of Chrome, Firefox or Safari.</p>
     </div>
+    <div id="served" style="display: none; padding: 2rem; text-align: center;">
+        <h2 style="color: #ffbd57;">This game needs a web server.</h2>
+        <p>Browsers do not let a page opened from a file load the game's files.
+           Serve this folder, for example with <code>python3 -m http.server</code>
+           in it, then open <code>http://localhost:8000</code>.</p>
+    </div>
 
     <script src="mq_js_bundle.js"></script>
     <script src="ember_storage.js"></script>
+    <!-- Fullscreen and the clipboard (ADR-093). -->
+    <script src="ember_platform.js"></script>
     <!-- The player runs Luau scripts (ADR-068): the WASI shim Luau's C++ needs. -->
     <script src="wasi_shim.js"></script>
     <script>
-        if (typeof load !== 'function') {
+        if (location.protocol === 'file:') {
+            // Opened from a file: fetch() refuses every file, so the game
+            // would wait on "Loading…" for ever. Say what to do instead.
+            document.getElementById('glcanvas').style.display = 'none';
+            document.getElementById('loading').remove();
+            document.getElementById('served').style.display = 'block';
+        } else if (typeof load !== 'function') {
             document.getElementById('glcanvas').style.display = 'none';
             document.getElementById('loading').remove();
             document.getElementById('error').style.display = 'block';

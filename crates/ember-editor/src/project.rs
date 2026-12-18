@@ -72,6 +72,10 @@ pub const MAX_NAME_LEN: usize = 40;
 /// The uid prefix the templates' scenes use, rewritten per game.
 const TEMPLATE_UID: &str = "uid://my_game_";
 
+/// The Empty template's camera, at the middle of the default 960×540
+/// canvas: rewritten to the middle of the game's own.
+const TEMPLATE_CAMERA: &str = "\"position\": Vec2(480.0, 270.0)";
+
 /// The New Game form's values.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewGame {
@@ -229,9 +233,21 @@ impl NewGame {
             return bytes.to_vec();
         };
         let text = if rel.ends_with(".escene") {
+            let (w, h) = self.resolution;
             text.replace(
                 TEMPLATE_UID,
                 &format!("uid://{}_", self.slug.replace('-', "_")),
+            )
+            // A camera looks at the middle of the screen: where the
+            // template's sits, for this game's canvas, so the game shows
+            // what the scene view frames.
+            .replace(
+                TEMPLATE_CAMERA,
+                &format!(
+                    "\"position\": Vec2({:.1}, {:.1})",
+                    w as f32 / 2.0,
+                    h as f32 / 2.0
+                ),
             )
         } else if rel.ends_with(".etileset") || rel.ends_with(".esprites") {
             let (from, to) = if self.pixel {
@@ -371,6 +387,9 @@ pub fn open_project_on(
         .unwrap_or((project.window.width, project.window.height));
     let app = EditorApp::new(doc)
         .with_viewport(Some(Vec2::new(w as f32, h as f32)))
+        .with_sharp_pixels(
+            project.window.sharp_pixels && project.window.virtual_resolution.is_some(),
+        )
         .with_action_map(actions)
         .with_project(dir.clone(), project.name.clone());
     Ok(OpenedProject { project, dir, app })

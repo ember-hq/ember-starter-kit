@@ -19,11 +19,16 @@
 //!   as they fall.
 
 use crate::{
-    Camera2d, Circle, FontId, RenderFeature, ServerError, TextMetrics, TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Outlines, Picture, RenderFeature,
+    ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter, TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
 use glam::{Affine2, Vec2};
+
+/// What a line's height is measured on: tall letters, and one that goes
+/// below the baseline.
+const LINE_SAMPLE: &str = "Mdhlg";
 
 pub trait RenderingServer {
     // --- Frame lifecycle ---
@@ -73,6 +78,13 @@ pub trait RenderingServer {
     /// The clip in effect, `None` when drawing is unclipped.
     fn clip_rect(&self) -> Option<Rect>;
 
+    /// The screen pixels a draw can reach: the clip, kept inside the
+    /// window by a backend that knows it. `None`: not known. What lies
+    /// outside need not be drawn (`TileMap`, v0.4 Q1).
+    fn visible_area(&self) -> Option<Rect> {
+        self.clip_rect()
+    }
+
     // --- Node transforms (ADR-064) ---
 
     /// Draw in the space `t` maps into the current one, until the
@@ -104,6 +116,64 @@ pub trait RenderingServer {
     fn draw_circles(&mut self, circles: &[Circle]) {
         for c in circles {
             self.draw_circle(c.center, c.radius, c.color);
+        }
+    }
+
+    // --- Rounded rects (v0.4 D7.1) ---
+
+    /// `rect` filled with corners rounded to `radius` (kept to half the
+    /// shorter side). A radius of 0 or less is exactly
+    /// [`draw_rect`](Self::draw_rect). Goes through the camera and the
+    /// node transform like `draw_rect`; a translucent colour is laid
+    /// down once everywhere. The default cuts it into
+    /// [`draw_triangle`](Self::draw_triangle)s with hard edges; a backend
+    /// smooths the corners ([`crate::rounded`]).
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        if crate::rounded::clamp_radius(rect, radius) <= 0.0 {
+            self.draw_rect(rect, color);
+            return;
+        }
+        rounded_by_triangles(self, rect, radius, None, color);
+    }
+
+    /// The edge of [`draw_rect_rounded`](Self::draw_rect_rounded)'s
+    /// shape, inside `rect`, drawn as thick as this backend draws a
+    /// [`draw_rect_outline`](Self::draw_rect_outline) of `thickness`. A
+    /// radius of 0 or less is exactly `draw_rect_outline`.
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        if crate::rounded::clamp_radius(rect, radius) <= 0.0 {
+            self.draw_rect_outline(rect, thickness, color);
+            return;
+        }
+        rounded_by_triangles(self, rect, radius, Some(thickness), color);
+    }
+
+    /// [`draw_rect_rounded`](Self::draw_rect_rounded) with an edge that
+    /// fades out over `softness` (half inside `rect`, half outside): a
+    /// soft shadow or glow in one draw, with no blur pass. A softness of
+    /// 0 or less is `draw_rect_rounded`. The default lays a few
+    /// translucent rounded rects over each other, growing outward.
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        if softness.is_nan() || softness <= 0.0 {
+            self.draw_rect_rounded(rect, radius, color);
+            return;
+        }
+        // Layers from the outermost in; together they reach `color`'s
+        // alpha in the middle.
+        const LAYERS: usize = 4;
+        let alpha = 1.0 - (1.0 - color.a).powf(1.0 / LAYERS as f32);
+        let layer = Color::new(color.r, color.g, color.b, alpha);
+        for i in 0..LAYERS {
+            let by = softness * (0.5 - (i as f32 + 0.5) / LAYERS as f32);
+            let r = Rect::new(
+                rect.x - by,
+                rect.y - by,
+                rect.w + 2.0 * by,
+                rect.h + 2.0 * by,
+            );
+            if r.w > 0.0 && r.h > 0.0 {
+                self.draw_rect_rounded(r, (radius + by).max(0.0), layer);
+            }
         }
     }
 
@@ -155,11 +225,125 @@ pub trait RenderingServer {
     fn draw_line(&mut self, a: Vec2, b: Vec2, thickness: f32, color: Color);
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color);
 
+    /// Filled triangles, every three of `vertices` one, each corner with
+    /// its own colour blended across the triangle (v0.4 D7.6): a
+    /// gradient, a glow that fades to clear, a shape cut into a fan.
+    /// Through the camera and the node transform like `draw_triangle`; a
+    /// trailing vertex or two that make no triangle are left out. The
+    /// default fills each triangle with its corners' average colour; a
+    /// backend blends them.
+    fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
+        for [a, b, c] in vertices.as_chunks::<3>().0 {
+            let color = crate::average_color(&[a.color, b.color, c.color]);
+            self.draw_triangle(a.pos, b.pos, c.pos, color);
+        }
+    }
+
     // --- Sprites ---
 
     /// Draw `texture` into `dst`. `src = None` means "the whole texture".
     /// `tint` multiplies every channel (use `Color::WHITE` for no tint).
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color);
+
+    /// [`draw_sprite`](Self::draw_sprite) with a flash or an outline
+    /// (v0.4 L2). The default draws it plain.
+    fn draw_sprite_fx(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        _fx: SpriteFx,
+    ) {
+        self.draw_sprite(texture, dst, src, tint);
+    }
+
+    // --- Blending, pictures, light (v0.4 L1 and L3, ADR-090) ---
+
+    /// How all subsequent draws are laid over what is there, until
+    /// changed. `begin_frame` sets it back to `Alpha`. The default
+    /// ignores it.
+    fn set_blend(&mut self, _blend: BlendMode) {}
+    fn blend(&self) -> BlendMode {
+        BlendMode::Alpha
+    }
+
+    /// Draw on `picture`, `width` × `height` pixels filled with `clear`,
+    /// until [`end_picture`](Self::end_picture): screen pixels are then
+    /// the picture's, and the clip and camera start over. Pictures do not
+    /// nest. `false` (and nothing changes) without
+    /// [`RenderFeature::Pictures`].
+    fn begin_picture(
+        &mut self,
+        _picture: Picture,
+        _width: u32,
+        _height: u32,
+        _clear: Color,
+    ) -> bool {
+        false
+    }
+
+    /// Back to the screen, with the clip and camera from before.
+    fn end_picture(&mut self) {}
+
+    /// Draw `picture` over `dst` (screen pixels), its pixels sharp at any
+    /// size: they are first grown by a whole number, then brought to size.
+    fn draw_picture(&mut self, _picture: Picture, _dst: Rect) {}
+
+    /// Darken everything drawn so far to `ambient`, except where `lights`
+    /// shine (world space, through the camera). What is drawn after stays
+    /// as bright as it is. `shadows[i]`, when there is one, is what stops
+    /// light `i` if its `shadows` is on (ADR-101), with soft edges when
+    /// its `blur` is above 0 ([`Outlines::penumbrae`], ADR-105); a
+    /// backend without [`RenderFeature::Shadows`] lets it through. The
+    /// default does nothing.
+    fn draw_lights(&mut self, _ambient: Color, _lights: &[Light], _shadows: &[Outlines]) {}
+
+    // --- Shaders (v0.4 L2, ADR-097) ---
+
+    /// Compile a custom shader. An error says what is wrong, at the
+    /// file's line when the compiler names one; the game goes on. The
+    /// default supports none.
+    fn create_shader(&mut self, _code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        Err(ServerError::NotSupported)
+    }
+
+    /// Forget a shader. Draws already made with it still show.
+    fn destroy_shader(&mut self, _id: ShaderId) {}
+
+    /// [`draw_sprite`](Self::draw_sprite) through `material`: the shader
+    /// sees the texture, the frame drawn is its box, and it may draw up
+    /// to [`shader::MARGIN`](crate::shader::MARGIN) texture pixels
+    /// outside it. The default draws it plain.
+    fn draw_sprite_material(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        _material: &Material,
+    ) {
+        self.draw_sprite(texture, dst, src, tint);
+    }
+
+    /// Draw on a clear layer from now on, until
+    /// [`end_layer`](Self::end_layer), which lays it on what was there
+    /// through a shader. `area` (screen pixels) is the box the shader
+    /// sees; it may draw `MARGIN` pixels outside. Layers nest, a few
+    /// deep. `false` (and nothing changes) when the backend has none:
+    /// then draw plainly.
+    fn begin_layer(&mut self, _area: Rect) -> bool {
+        false
+    }
+
+    /// Lay the layer on what is under it, through `material`, in the
+    /// current blend.
+    fn end_layer(&mut self, _material: &Material) {}
+
+    /// Shade what is drawn under `area` (screen pixels) so far through
+    /// `material`, which reads it as its picture: a screen effect. The
+    /// default leaves it as it is.
+    fn draw_screen_material(&mut self, _area: Rect, _material: &Material) {}
 
     // --- Text ---
 
@@ -174,6 +358,26 @@ pub trait RenderingServer {
 
     /// Measure text with a specific font.
     fn measure_text_with_font(&self, font: FontId, text: &str, size: f32) -> TextMetrics;
+
+    /// The width of `text`, with the height and baseline of a full line.
+    ///
+    /// [`measure_text`](Self::measure_text) gives the ink of the letters
+    /// in `text`: "new game" is shorter than "help", so each starts its
+    /// baseline elsewhere. Place lines of text with this one, and a lone
+    /// symbol to centre with `measure_text`. All 0 for an empty text.
+    fn measure_line(&self, font: Option<FontId>, text: &str, size: f32) -> TextMetrics {
+        if text.is_empty() {
+            return TextMetrics::default();
+        }
+        let measure = |text: &str| match font {
+            Some(font) => self.measure_text_with_font(font, text, size),
+            None => self.measure_text(text, size),
+        };
+        TextMetrics {
+            width: measure(text).width,
+            ..measure(LINE_SAMPLE)
+        }
+    }
 
     /// Use `font` for future `draw_text` / `measure_text` calls until
     /// changed. `None` reverts to the backend's built-in default.
@@ -192,4 +396,48 @@ pub trait RenderingServer {
     // --- Capability probing ---
 
     fn supports(&self, feature: RenderFeature) -> bool;
+
+    /// Draw requests made so far (every `draw_*` call, a picture and a
+    /// set of lights each count one), counting up from the start: the
+    /// profiler takes the difference over a frame (v0.4 D3). Not the
+    /// GPU's draw calls, which the backend batches. `0` for a server
+    /// that does not count.
+    fn draw_count(&self) -> u64 {
+        0
+    }
+
+    /// Screen pixels per window unit: 2 on a Retina (high-DPI) window,
+    /// 1 on others and in an off-screen picture. Art drawn finer than
+    /// the window's units picks its size with it (the editor's 1× or 2×
+    /// icon sheet, v0.4 D7.2). `1.0` for a server that does not know.
+    fn pixel_density(&self) -> f32 {
+        1.0
+    }
+
+    /// What was drawn so far this frame inside `area` (window units),
+    /// top row first, every pixel opaque, at the screen's own pixels (a
+    /// Retina window gives twice the size). The editor's bridge reads
+    /// the viewport with it (v0.4 D6). `None` for a server that cannot
+    /// read back.
+    fn read_back(&mut self, _area: Rect) -> Option<Image> {
+        None
+    }
+}
+
+/// The default rounded rect: hard-edged triangles, with as many pieces
+/// per corner as the camera's zoom asks for.
+fn rounded_by_triangles<R: RenderingServer + ?Sized>(
+    r: &mut R,
+    rect: Rect,
+    radius: f32,
+    stroke: Option<f32>,
+    color: Color,
+) {
+    use crate::rounded::{RoundedMesh, corner_segments};
+    let zoom = r.camera().zoom.abs();
+    let segments = corner_segments(radius * zoom);
+    let mesh = RoundedMesh::new(rect, radius, stroke, 0.0, segments);
+    for ([a, b, c], _) in mesh.triangles() {
+        r.draw_triangle(a, b, c, color);
+    }
 }

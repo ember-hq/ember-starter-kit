@@ -7,8 +7,9 @@
 //! as the viewport instead.
 
 use crate::{
-    Camera2d, Circle, FontId, RenderFeature, RenderingServer, ServerError, TextMetrics,
-    TextureFilter, TextureId,
+    BlendMode, Camera2d, Circle, FontId, Light, Material, Outlines, Picture, RenderFeature,
+    RenderingServer, ServerError, ShaderCode, ShaderId, SpriteFx, TextMetrics, TextureFilter,
+    TextureId,
 };
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -36,6 +37,15 @@ impl RenderingServer for Canvas<'_> {
     fn set_clear_color(&mut self, color: Color) {
         self.inner.set_clear_color(color);
     }
+    fn draw_count(&self) -> u64 {
+        self.inner.draw_count()
+    }
+    fn pixel_density(&self) -> f32 {
+        self.inner.pixel_density()
+    }
+    fn read_back(&mut self, area: Rect) -> Option<Image> {
+        self.inner.read_back(area)
+    }
     fn viewport(&self) -> Rect {
         self.canvas
     }
@@ -60,6 +70,9 @@ impl RenderingServer for Canvas<'_> {
     fn clip_rect(&self) -> Option<Rect> {
         self.inner.clip_rect()
     }
+    fn visible_area(&self) -> Option<Rect> {
+        self.inner.visible_area()
+    }
     fn push_transform(&mut self, t: Affine2) {
         self.inner.push_transform(t);
     }
@@ -74,6 +87,16 @@ impl RenderingServer for Canvas<'_> {
     }
     fn draw_rect_outline(&mut self, rect: Rect, thickness: f32, color: Color) {
         self.inner.draw_rect_outline(rect, thickness, color);
+    }
+    fn draw_rect_rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.inner.draw_rect_rounded(rect, radius, color);
+    }
+    fn draw_rect_rounded_outline(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        self.inner
+            .draw_rect_rounded_outline(rect, radius, thickness, color);
+    }
+    fn draw_rect_soft(&mut self, rect: Rect, radius: f32, softness: f32, color: Color) {
+        self.inner.draw_rect_soft(rect, radius, softness, color);
     }
     fn draw_rect_rotated(&mut self, rect: Rect, rotation_radians: f32, color: Color) {
         self.inner.draw_rect_rotated(rect, rotation_radians, color);
@@ -144,8 +167,65 @@ impl RenderingServer for Canvas<'_> {
     fn draw_triangle(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color) {
         self.inner.draw_triangle(a, b, c, color);
     }
+    fn draw_triangles(&mut self, vertices: &[crate::ColorVertex]) {
+        self.inner.draw_triangles(vertices);
+    }
     fn draw_sprite(&mut self, texture: TextureId, dst: Rect, src: Option<Rect>, tint: Color) {
         self.inner.draw_sprite(texture, dst, src, tint);
+    }
+    fn draw_sprite_fx(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        fx: SpriteFx,
+    ) {
+        self.inner.draw_sprite_fx(texture, dst, src, tint, fx);
+    }
+    fn set_blend(&mut self, blend: BlendMode) {
+        self.inner.set_blend(blend);
+    }
+    fn blend(&self) -> BlendMode {
+        self.inner.blend()
+    }
+    fn begin_picture(&mut self, picture: Picture, width: u32, height: u32, clear: Color) -> bool {
+        self.inner.begin_picture(picture, width, height, clear)
+    }
+    fn end_picture(&mut self) {
+        self.inner.end_picture();
+    }
+    fn draw_picture(&mut self, picture: Picture, dst: Rect) {
+        self.inner.draw_picture(picture, dst);
+    }
+    fn draw_lights(&mut self, ambient: Color, lights: &[Light], shadows: &[Outlines]) {
+        self.inner.draw_lights(ambient, lights, shadows);
+    }
+    fn create_shader(&mut self, code: &ShaderCode) -> Result<ShaderId, ServerError> {
+        self.inner.create_shader(code)
+    }
+    fn destroy_shader(&mut self, id: ShaderId) {
+        self.inner.destroy_shader(id);
+    }
+    fn draw_sprite_material(
+        &mut self,
+        texture: TextureId,
+        dst: Rect,
+        src: Option<Rect>,
+        tint: Color,
+        material: &Material,
+    ) {
+        self.inner
+            .draw_sprite_material(texture, dst, src, tint, material);
+    }
+    fn begin_layer(&mut self, area: Rect) -> bool {
+        self.inner.begin_layer(area)
+    }
+    fn end_layer(&mut self, material: &Material) {
+        self.inner.end_layer(material);
+    }
+    fn draw_screen_material(&mut self, area: Rect, material: &Material) {
+        self.inner.draw_screen_material(area, material);
     }
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
         self.inner.draw_text(text, pos, size, color);
@@ -203,5 +283,19 @@ mod tests {
         canvas.draw_rect(Rect::new(1.0, 2.0, 3.0, 4.0), Color::WHITE);
         assert_eq!(mock.viewport(), Rect::new(0.0, 0.0, 1100.0, 728.0));
         assert_eq!(mock.calls().len(), 1);
+    }
+
+    #[test]
+    fn the_pixel_density_is_the_screens() {
+        let mut mock = MockRenderer::new();
+        assert_eq!(mock.pixel_density(), 1.0);
+        mock.pixel_density = 2.0;
+        let canvas = Canvas::new(&mut mock, Rect::new(0.0, 0.0, 320.0, 180.0));
+        assert_eq!(canvas.pixel_density(), 2.0);
+        // A server that does not know says 1; so does a zero.
+        let mut unset = MockRenderer::default();
+        assert_eq!(unset.pixel_density(), 1.0);
+        unset.pixel_density = 0.0;
+        assert_eq!(unset.pixel_density(), 1.0);
     }
 }

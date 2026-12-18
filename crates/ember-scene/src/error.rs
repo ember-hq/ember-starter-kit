@@ -31,6 +31,13 @@ pub enum SceneError {
     Asset(String),
     /// A scene instances itself, directly or through other scenes.
     InstanceCycle(String),
+    /// Two scene files have the same `uid` (one is a copy of the other),
+    /// and one is built inside the other.
+    SharedUid {
+        uid: String,
+        first: String,
+        second: String,
+    },
     /// The scene writer met a node whose type is not in the `ClassDB`.
     NotSaveable(String),
     /// A scene change could not be built (no `ClassDB` or `AssetServer`
@@ -58,6 +65,11 @@ impl fmt::Display for SceneError {
             Self::Io(m) => write!(f, "scene io error: {m}"),
             Self::Asset(m) => write!(f, "nested scene load failed: {m}"),
             Self::InstanceCycle(c) => write!(f, "cycle detected instancing {c}"),
+            Self::SharedUid { uid, first, second } => write!(
+                f,
+                "`{second}` has the same uid as `{first}` ({uid}): a copied scene keeps \
+                 its uid; give the copy a new one"
+            ),
             Self::NotSaveable(n) => {
                 write!(f, "node `{n}`: its type is not registered in the ClassDB")
             }

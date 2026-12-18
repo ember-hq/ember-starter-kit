@@ -23,6 +23,17 @@ ember-script.workspace = true
 ron.workspace = true
 hound.workspace = true
 vorbis_rs.workspace = true
+# PNG files of `render` and `play` (D5, ADR-100).
+png.workspace = true
+# The shell panel (D1, ADR-096): PTY, escape codes, grid, scrollback.
+alacritty_terminal.workspace = true
+# The bridge (D6, ADR-103): MCP's JSON-RPC, and the session's token.
+serde_json.workspace = true
+getrandom.workspace = true
+
+# The Output panel's timestamps in local time (D7.3).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [[bin]]
 name = "ember-editor"
@@ -32,5 +43,4 @@ path = "src/main.rs"
 hound.workspace = true
 vorbis_rs.workspace = true
 ember-assets.workspace = true
-png.workspace = true
 ttf-parser.workspace = true

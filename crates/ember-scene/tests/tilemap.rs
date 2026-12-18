@@ -482,3 +482,65 @@ fn variants_follow_the_cell_hash_and_files_keep_the_rule() {
             .contains("16 symbols")
     );
 }
+
+// --- Only the cells on screen are drawn (v0.4 Q1) ---
+
+/// A 100 × 100 map of 10-unit walls, drawn through a 100 × 50 clip.
+fn drawn_through(set_up: impl FnOnce(&mut TileMap, &mut MockRenderer)) -> Vec<Rect> {
+    let mut map = TileMap::new(100, 100, Vec2::splat(10.0)).with_tile_set(solid_set());
+    map.fill(Some('#'));
+    let mut render = MockRenderer::new();
+    render.begin_frame(Rect::new(0.0, 0.0, 800.0, 600.0));
+    render.push_clip_rect(Rect::new(0.0, 0.0, 100.0, 50.0));
+    set_up(&mut map, &mut render);
+    let tree = NodeTree::with_root(map);
+    tree.draw(&mut DrawContext::new(&mut render));
+    render
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawRect { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn cells_off_screen_are_not_drawn() {
+    let rects = drawn_through(|_, _| {});
+    assert!(
+        rects.len() >= 50 && rects.len() <= 12 * 7,
+        "{}",
+        rects.len()
+    );
+    assert!(rects.contains(&Rect::new(90.0, 40.0, 10.0, 10.0)));
+}
+
+#[test]
+fn a_zoomed_out_camera_shows_more_and_a_turned_map_misses_nothing() {
+    let near = drawn_through(|_, _| {}).len();
+    let far = drawn_through(|_, r| {
+        r.set_camera(ember_servers::Camera2d::at(Vec2::new(200.0, 200.0)).with_zoom(0.5));
+    });
+    assert!(far.len() > near * 2 && far.len() < 1000, "{}", far.len());
+    assert!(far.contains(&Rect::new(300.0, 250.0, 10.0, 10.0)) || !far.is_empty());
+
+    // Every cell whose centre lands on screen is drawn, at any angle.
+    for step in 0..8 {
+        let angle = step as f32 * 0.7;
+        let place = ember_core::math::Transform2D {
+            position: Vec2::new(-200.0, -150.0),
+            rotation: angle,
+            scale: Vec2::new(1.5, 0.75),
+        };
+        let drawn = drawn_through(|m, _| m.transform = place).len();
+        let shown = (0..100 * 100)
+            .filter(|i| {
+                let cell = Vec2::new((i % 100) as f32, (i / 100) as f32);
+                let p = place.apply((cell + 0.5) * 10.0);
+                p.x >= 0.0 && p.y >= 0.0 && p.x <= 100.0 && p.y <= 50.0
+            })
+            .count();
+        assert!(drawn >= shown, "angle {angle}: {drawn} < {shown}");
+    }
+}

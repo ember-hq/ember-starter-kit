@@ -1,4 +1,13 @@
-NotoSans-EditorSubset.ttf is a subset of Noto Sans.
+The editor's fonts, all under the SIL Open Font License 1.1 below:
+
+NotoSans-EditorSubset.ttf and NotoSans-SemiBold-EditorSubset.ttf are
+subsets of Noto Sans SC (the SemiBold one an instance of its variable
+font at weight 600, from github.com/google/fonts, ofl/notosanssc).
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
+
+NotoSansMono-EditorSubset.ttf is a subset of Noto Sans Mono (an instance
+of its variable font at weight 400, from github.com/google/fonts,
+ofl/notosansmono).
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

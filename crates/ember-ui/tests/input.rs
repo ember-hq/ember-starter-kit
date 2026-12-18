@@ -457,3 +457,76 @@ fn button_measures_its_text_plus_padding() {
     );
     assert!(button.base().focused);
 }
+
+#[test]
+fn held_keys_skip_one_routing_pass() {
+    let mut ui = Ui::with_root(UiRoot::default());
+    let play = ui.button("Play", 10.0, 10.0);
+    let quit = ui.button("Quit", 10.0, 110.0);
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(play));
+    let root = ui.root;
+    ui.tree
+        .get_as_mut::<UiRoot>(root)
+        .unwrap()
+        .hold_keys(&[Key::Tab]);
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(play), "the app took this Tab");
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(quit), "only for one frame");
+}
+
+#[test]
+fn a_clicked_switch_slides_over_frames_and_jumps_with_reduce_motion() {
+    let mut ui = Ui::new();
+    let s = ui.add(Switch::new(false).with_offset(Vec2::new(10.0, 10.0)));
+    ui.frame(Input::default());
+    let click = |ui: &mut Ui| {
+        let r = ui.get::<Switch>(s).track_rect();
+        let p = Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        ui.mouse(p, true, false);
+        ui.mouse(p, false, true);
+    };
+    click(&mut ui);
+    assert!(ui.get::<Switch>(s).is_on());
+    let first = ui.get::<Switch>(s).travel();
+    assert!(first < 1.0, "not there yet: {first}");
+    // About MOTION_TIME at 16 ms a frame.
+    for _ in 0..10 {
+        ui.frame(Input::default());
+    }
+    assert_eq!(ui.get::<Switch>(s).travel(), 1.0);
+    // Reduce motion: there the next frame.
+    let mut t = Theme::dark();
+    t.reduce_motion = true;
+    ui.get_mut::<UiRoot>(ui.root).set_theme(t);
+    ui.frame(Input::default());
+    click(&mut ui);
+    ui.frame(Input::default());
+    assert_eq!(ui.get::<Switch>(s).travel(), 0.0);
+}
+
+#[test]
+fn cmd_c_and_cmd_x_put_a_fields_selection_on_the_clipboard() {
+    let mut ui = Ui::new();
+    let f = ui.add(
+        TextInput::new()
+            .with_text("hello")
+            .with_offset(Vec2::new(10.0, 10.0)),
+    );
+    ui.frame(Input::default());
+    // Tab focuses it and selects it all.
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(f));
+    assert_eq!(ui.get::<TextInput>(f).selected_text(), "hello");
+    ui.frame(Input {
+        keys_pressed: vec![Key::X],
+        keys_down: vec![Key::LeftSuper, Key::X],
+        ..Input::default()
+    });
+    assert_eq!(ui.get::<TextInput>(f).text(), "");
+    assert_eq!(
+        ui.tree.take_platform_requests(),
+        vec![ember_core::PlatformRequest::CopyText("hello".into())]
+    );
+}

@@ -225,6 +225,25 @@ fn a_tile_set_opens_cut_into_cells_and_a_tile_gets_its_cell_by_a_click() {
     command(&mut e, EditorCommand::RedoTiles);
     assert!(!draft(&e).set.tiles[2].collides);
 
+    // A tile that does not collide casts no shadow: its button is off.
+    let shadow = tiles(&e).casts_shadow;
+    let button = |e: &Editor| e.tree.get_as::<Button>(shadow).unwrap().is_disabled();
+    assert!(button(&e));
+    command(&mut e, EditorCommand::ToggleTileShadow);
+    assert!(draft(&e).set.tiles[2].casts_shadow, "refused");
+    assert_eq!(draft(&e).note, "Only a tile that collides casts a shadow");
+    // The rock collides: it can let light through (ADR-105).
+    command(&mut e, EditorCommand::SelectTile(0));
+    assert!(!button(&e));
+    click(&mut e, shadow);
+    assert!(!draft(&e).set.tiles[0].casts_shadow);
+    assert_eq!(draft(&e).note, "# lets light through");
+    command(&mut e, EditorCommand::UndoTiles);
+    assert!(draft(&e).set.tiles[0].casts_shadow);
+    command(&mut e, EditorCommand::RedoTiles);
+    assert!(!draft(&e).set.tiles[0].casts_shadow);
+    command(&mut e, EditorCommand::SelectTile(2));
+
     // Saving keeps the file's comments and what it said of the others.
     command(&mut e, EditorCommand::SaveTiles);
     // The scene is open and clean, so it reloads to show the new set.
@@ -234,7 +253,7 @@ fn a_tile_set_opens_cut_into_cells_and_a_tile_gets_its_cell_by_a_click() {
     assert!(text.starts_with("// The stone (art/tiles.png"), "{text}");
     assert!(text.contains("// Solid."), "{text}");
     assert!(
-        text.contains(r#"(symbol: '#', name: "rock", atlas: Some((0, 0))),"#),
+        text.contains(r#"(symbol: '#', name: "rock", atlas: Some((0, 0)), casts_shadow: false),"#),
         "{text}"
     );
     assert_eq!(TileSet::from_ron(&text).unwrap(), draft(&e).set);

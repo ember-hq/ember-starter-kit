@@ -1,0 +1,21 @@
+// CRT (built in): an old screen, with scanlines, a slight curve and dark
+// corners. Best on a ScreenEffect, over the whole game.
+uniform float curve = 0.12; // [0, 1] How much the screen bulges. 0: flat
+uniform float scanlines = 0.3; // [0, 1] How dark every other line is. 0: no lines
+uniform float vignette = 0.4; // [0, 1] How dark the corners are. 0: not at all
+
+vec4 fragment() {
+    vec2 q = LOCAL * 2.0 - 1.0;
+    q *= 1.0 + curve * dot(q, q) * 0.25;
+    vec2 l = q * 0.5 + 0.5;
+    if (l.x < 0.0 || l.x > 1.0 || l.y < 0.0 || l.y > 1.0) {
+        return vec4(0.0, 0.0, 0.0, pick(UV).a);
+    }
+    vec4 c = pick(uv_at(l));
+    float row = floor(l.y * SIZE.y);
+    c.rgb *= 1.0 - scanlines * mod(row, 2.0);
+    vec2 v = l * (1.0 - l.yx);
+    float corners = pow(clamp(v.x * v.y * 16.0, 0.0, 1.0), 0.3);
+    c.rgb *= mix(1.0, corners, clamp(vignette, 0.0, 1.0));
+    return c;
+}

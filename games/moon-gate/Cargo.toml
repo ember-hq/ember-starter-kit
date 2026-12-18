@@ -1,6 +1,8 @@
 [package]
 name = "moon-gate"
-version.workspace = true
+# Its own: the kit gives every crate the engine's version, and
+# game.eproject must match it (tests/project.rs).
+version = "0.4.0"
 edition.workspace = true
 description = "Moon Gate, a sliding lantern puzzle: the Ember starter kit's example game."
 license.workspace = true
@@ -21,3 +23,9 @@ path = "src/lib.rs"
 [[bin]]
 name = "moon-gate"
 path = "src/main.rs"
+
+# Named per game: every game has an examples/edit.rs, and a workspace
+# build puts all examples in one folder (`make edit` runs <game>-edit).
+[[example]]
+name = "moon-gate-edit"
+path = "examples/edit.rs"

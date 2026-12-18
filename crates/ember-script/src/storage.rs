@@ -44,14 +44,23 @@ impl Default for Saves {
 }
 
 impl Saves {
-    fn get(&self, key: &str) -> Option<String> {
+    /// The game's name, which its save codes carry: the store's
+    /// namespace, or `game` in memory.
+    pub(crate) fn game(&self) -> String {
+        match self {
+            Self::Memory(_) => "game".into(),
+            Self::Store(s) => s.namespace().to_string(),
+        }
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<String> {
         match self {
             Self::Memory(m) => m.borrow().get(key).cloned(),
             Self::Store(s) => s.get(key),
         }
     }
 
-    fn set(&self, key: &str, text: &str) -> bool {
+    pub(crate) fn set(&self, key: &str, text: &str) -> bool {
         match self {
             Self::Memory(m) => {
                 m.borrow_mut().insert(key.into(), text.into());
@@ -61,7 +70,7 @@ impl Saves {
         }
     }
 
-    fn remove(&self, key: &str) -> bool {
+    pub(crate) fn remove(&self, key: &str) -> bool {
         match self {
             Self::Memory(m) => {
                 m.borrow_mut().remove(key);

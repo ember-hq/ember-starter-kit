@@ -1,0 +1,12 @@
+// The title screen's o (art/title_o.png), drawn by tools/make_title.py.
+(
+    texture: "art/title_o.png",
+    filter: Nearest,
+    frame_size: (29.0, 39.0),
+    columns: 4,
+    spacing: 2.0,
+    margin: 1.0,
+    clips: [
+        (name: "sit", frames: [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 8, 5, 6, 7], fps: 7.0),
+    ],
+)

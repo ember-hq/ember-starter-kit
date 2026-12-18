@@ -17,10 +17,14 @@ pub struct Timeout {
 #[class_name = "Timer"]
 pub struct Timer {
     name: String,
+    /// Seconds it counts down before it emits timeout.
     #[export]
     pub wait_time: f32,
+    /// On: it stops after one timeout. Off: it starts over each time.
     #[export]
     pub one_shot: bool,
+    /// Starts counting as soon as the node enters the tree. Off: a script calls
+    /// start.
     #[export]
     pub autostart: bool,
     time_left: f32,

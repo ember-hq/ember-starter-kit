@@ -44,6 +44,34 @@ fn label_measures_its_text_with_the_theme_size() {
 }
 
 #[test]
+fn labels_and_buttons_in_a_row_share_a_baseline() {
+    fn baseline(node: &dyn Node) -> f32 {
+        let mut render = MockRenderer::new();
+        render.text_ink = true;
+        node.draw(&mut DrawContext::new(&mut render));
+        render
+            .calls()
+            .iter()
+            .find_map(|call| match call {
+                RecordedCall::DrawText { pos, .. } => Some(pos.y),
+                _ => None,
+            })
+            .expect("the text is drawn")
+    }
+    let row = Rect::new(0.0, 0.0, 200.0, 40.0);
+    let [a, b] = ["new game", "Help"].map(|t| {
+        placed(
+            Label::new(t).with_align(Alignment::Center),
+            row,
+            Theme::light(),
+        )
+    });
+    assert_eq!(baseline(&a), baseline(&b), "labels");
+    let [a, b] = ["new game", "Help"].map(|t| placed(Button::new(t), row, Theme::light()));
+    assert_eq!(baseline(&a), baseline(&b), "buttons");
+}
+
+#[test]
 fn label_draws_centred_text_on_its_baseline_in_the_theme_colour() {
     let label = placed(
         Label::new("Play").with_align(Alignment::Center),
@@ -153,7 +181,12 @@ fn ui_root_registers_every_builtin() {
     assert!(reg.is_registered::<ScrollContainer>());
     assert!(reg.is_registered::<ProgressBar>());
     assert!(reg.is_registered::<TextEdit>());
-    assert_eq!(reg.len(), 11);
+    assert!(reg.is_registered::<Splitter>());
+    assert!(reg.is_registered::<Switch>());
+    assert!(reg.is_registered::<Segmented>());
+    assert!(reg.is_registered::<Keycap>());
+    assert!(reg.is_registered::<OptionButton>());
+    assert_eq!(reg.len(), 17);
 }
 
 #[test]
@@ -262,4 +295,94 @@ fn a_progress_bar_draws_from_the_theme_unless_told() {
             .iter()
             .any(|c| matches!(c, RecordedCall::DrawText { text, .. } if text == "0%"))
     );
+}
+
+#[test]
+fn a_font_role_draws_in_the_themes_font_and_body_keeps_the_default() {
+    let font = ember_servers::FontId::new(7);
+    let mut theme = Theme::dark();
+    theme.font_strong = Some(font);
+    let rect = Rect::new(0.0, 0.0, 100.0, 40.0);
+    let strong = placed(
+        Label::new("Play").with_font(FontRole::Strong),
+        rect,
+        theme.clone(),
+    );
+    assert!(matches!(
+        draw(&strong).as_slice(),
+        [RecordedCall::DrawTextWithFont { font: f, text, .. }] if *f == font && text == "Play"
+    ));
+    // Mono has no font in this theme: the default one, as Body.
+    for role in [FontRole::Body, FontRole::Mono] {
+        let plain = placed(Label::new("Play").with_font(role), rect, theme.clone());
+        assert!(
+            matches!(draw(&plain).as_slice(), [RecordedCall::DrawText { .. }]),
+            "{role:?}"
+        );
+    }
+    let button = placed(
+        Button::new("Stop").with_font(FontRole::Strong),
+        rect,
+        theme.clone(),
+    );
+    assert!(
+        draw(&button).iter().any(
+            |c| matches!(c, RecordedCall::DrawTextWithFont { font: f, text, .. } if *f == font && text == "Stop")
+        )
+    );
+    assert_eq!(theme.font(FontRole::Body), None);
+    assert_eq!(Theme::dark().font(FontRole::Strong), None);
+}
+
+/// `(text, x, color)` of every text call.
+fn text_calls(calls: &[RecordedCall]) -> Vec<(String, f32, Color)> {
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawText {
+                text, pos, color, ..
+            }
+            | RecordedCall::DrawTextWithFont {
+                text, pos, color, ..
+            } => Some((text.clone(), pos.x, *color)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_text_input_draws_its_prefix_tag_and_its_suffix_unit_inside() {
+    use ember_ui::widgets::{PREFIX_W, TEXT_INPUT_PADDING_H};
+    let red = Color::new(1.0, 0.0, 0.0, 1.0);
+    let theme = Theme::dark();
+    let rect = Rect::new(100.0, 10.0, 160.0, 28.0);
+    // The mock measures 0.6 × size per character.
+    let unit_w = 0.6 * theme.font_size_small;
+    let field = placed(
+        TextInput::new()
+            .with_text("90")
+            .with_prefix("X", Some(red))
+            .with_suffix("°"),
+        rect,
+        theme.clone(),
+    );
+    let texts = text_calls(&draw(&field));
+    let find = |t: &str| texts.iter().find(|(s, ..)| s == t).cloned().unwrap();
+    let (_, tag_x, tag_colour) = find("X");
+    assert_eq!(tag_colour, red);
+    let tag_w = 0.6 * theme.font_size_small;
+    assert!(
+        (tag_x - (rect.x + (PREFIX_W - tag_w) / 2.0)).abs() < 0.01,
+        "centred in its strip: {tag_x}"
+    );
+    let (_, text_x, _) = find("90");
+    assert_eq!(text_x, rect.x + PREFIX_W, "the text starts after the tag");
+    let (_, unit_x, unit_colour) = find("°");
+    assert_eq!(unit_x, rect.x + rect.w - TEXT_INPUT_PADDING_H - unit_w);
+    assert_eq!(unit_colour, theme.text_placeholder, "dimmed");
+    // Without them the text keeps its padding and nothing else is drawn.
+    let plain = placed(TextInput::new().with_text("90"), rect, theme);
+    let texts = text_calls(&draw(&plain));
+    assert_eq!(texts.len(), 1);
+    assert_eq!(texts[0].1, rect.x + TEXT_INPUT_PADDING_H);
 }

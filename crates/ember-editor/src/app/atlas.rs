@@ -3,7 +3,7 @@
 //! cells), each cell outlined with a label, some marked. A click on a
 //! cell emits [`CellPicked`].
 
-use super::style::{self, BRAND, SEPARATOR};
+use super::style;
 use ember_core::Color;
 use ember_core::math::Rect;
 use ember_input::MouseButton;
@@ -160,8 +160,8 @@ impl Control for AtlasView {
     fn draw_control(&self, ui: &mut UiDrawContext) {
         let rect = self.rect();
         let theme = ui.theme().clone();
-        ui.draw_background(rect, style::VIEWPORT_BG);
-        ui.draw_border(rect, 1.0, SEPARATOR);
+        ui.draw_background(rect, style::palette().scene_view);
+        ui.draw_border(rect, 1.0, style::palette().line);
         let Some((texture, size)) = self.texture else {
             ui.draw_text(
                 &self.empty,
@@ -189,13 +189,21 @@ impl Control for AtlasView {
             if marks.is_empty() {
                 ui.draw_border(r, 1.0, Color::new(1.0, 1.0, 1.0, 0.18));
             } else {
-                ui.draw_background(r, Color::new(BRAND.r, BRAND.g, BRAND.b, 0.22));
-                ui.draw_border(r, 2.0, BRAND);
+                ui.draw_background(
+                    r,
+                    Color::new(
+                        style::palette().accent.r,
+                        style::palette().accent.g,
+                        style::palette().accent.b,
+                        0.22,
+                    ),
+                );
+                ui.draw_border(r, 2.0, style::palette().accent);
                 ui.draw_text(
                     &marks.join(" "),
                     Vec2::new(r.x + 3.0, r.y + r.h - 4.0),
                     small,
-                    BRAND,
+                    style::palette().accent,
                 );
             }
             if let Some(label) = self.labels.get(i).filter(|l| !l.is_empty())

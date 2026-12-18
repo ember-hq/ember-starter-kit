@@ -404,6 +404,151 @@ end
     assert!(g.tree.quit_requested());
 }
 
+#[test]
+fn the_window_and_clipboard_tables_ask_after_the_frame() {
+    let s = r#"
+export = { full = false, pasted = "" }
+function process(self, dt)
+  self.full = window.is_fullscreen()
+  self.pasted = input.pasted() or "none"
+  if not self.full then
+    window.set_fullscreen(true)
+    clipboard.copy("SAVE-1234")
+  end
+end
+"#;
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(
+        g.field(ids[0], "pasted"),
+        Some(Variant::String("none".into()))
+    );
+    assert_eq!(
+        g.tree.take_platform_requests(),
+        [
+            ember_core::PlatformRequest::Fullscreen(true),
+            ember_core::PlatformRequest::CopyText("SAVE-1234".into()),
+        ]
+    );
+    // The runner did it, and says so in the next frame's input.
+    g.input.fullscreen = true;
+    g.input.pasted = Some("CODE".into());
+    g.frames(1);
+    assert_eq!(g.field(ids[0], "full"), Some(Variant::Bool(true)));
+    assert_eq!(
+        g.field(ids[0], "pasted"),
+        Some(Variant::String("CODE".into()))
+    );
+    assert_eq!(g.tree.take_platform_requests(), []);
+}
+
+#[test]
+fn input_reads_the_sticks_triggers_and_pads() {
+    let s = r#"
+export = { lx = 0.5, ry = 0.5, rt = 0.5, pads = "", bad = "" }
+function process(self, dt)
+  self.lx = input.stick("left").x
+  self.ry = input.stick("right").y
+  self.rt = input.trigger("right")
+  self.pads = table.concat(input.gamepads(), ",")
+  local ok, err = pcall(input.stick, "middle")
+  self.bad = tostring(err)
+end
+"#;
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.input.gamepad_left_stick = glam::Vec2::new(-0.5, 0.0);
+    g.input.gamepad_right_stick = glam::Vec2::new(0.0, 0.25);
+    g.input.gamepad_right_trigger = 0.75;
+    g.input.gamepads = vec!["Xbox Wireless Controller".into(), "DualSense".into()];
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(ids[0], "lx"), Some(Variant::Float(-0.5)));
+    assert_eq!(g.field(ids[0], "ry"), Some(Variant::Float(0.25)));
+    assert_eq!(g.field(ids[0], "rt"), Some(Variant::Float(0.75)));
+    assert_eq!(
+        g.field(ids[0], "pads"),
+        Some(Variant::String("Xbox Wireless Controller,DualSense".into()))
+    );
+    let Some(Variant::String(bad)) = g.field(ids[0], "bad") else {
+        panic!("no error")
+    };
+    assert!(bad.contains("is not a side"), "{bad}");
+}
+
+#[test]
+fn the_files_table_saves_after_the_frame_and_reads_what_came_in() {
+    let s = r#"
+export = { picker = true, went = "", failed = "", names = "", text = "" }
+function ready(self)
+  files.export("butterpaws-save.txt", "SAVE-1234")
+  self.picker = files.pick(".txt")
+end
+function process(self, dt)
+  local went, failed = files.exported()
+  self.went = went or "nil"
+  self.failed = failed or "nil"
+  local names = {}
+  for _, f in files.opened() do
+    table.insert(names, f.name)
+    self.text = f.text
+  end
+  self.names = table.concat(names, ",")
+end
+"#;
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    // Natively there is no picker: the game asks for a drop instead.
+    assert_eq!(g.field(ids[0], "picker"), Some(Variant::Bool(false)));
+    assert_eq!(
+        g.tree.take_platform_requests(),
+        [ember_core::PlatformRequest::SaveFile {
+            name: "butterpaws-save.txt".into(),
+            text: "SAVE-1234".into(),
+        }]
+    );
+    assert_eq!(g.field(ids[0], "went"), Some(Variant::String("nil".into())));
+    g.input.exported = Some(Ok("/home/me/Downloads/butterpaws-save.txt".into()));
+    g.input.files = vec![
+        ember_input::OpenedFile {
+            name: "a.txt".into(),
+            text: "one".into(),
+        },
+        ember_input::OpenedFile {
+            name: "b.txt".into(),
+            text: "two".into(),
+        },
+    ];
+    g.frames(1);
+    assert_eq!(
+        g.field(ids[0], "went"),
+        Some(Variant::String(
+            "/home/me/Downloads/butterpaws-save.txt".into()
+        ))
+    );
+    assert_eq!(
+        g.field(ids[0], "failed"),
+        Some(Variant::String("nil".into()))
+    );
+    assert_eq!(
+        g.field(ids[0], "names"),
+        Some(Variant::String("a.txt,b.txt".into()))
+    );
+    assert_eq!(g.field(ids[0], "text"), Some(Variant::String("two".into())));
+    g.input.exported = Some(Err("disk full".into()));
+    g.input.files.clear();
+    g.frames(1);
+    assert_eq!(g.field(ids[0], "went"), Some(Variant::String("nil".into())));
+    assert_eq!(
+        g.field(ids[0], "failed"),
+        Some(Variant::String("disk full".into()))
+    );
+}
+
 const COIN: &str = r#"(
     format: 1,
     uid: "uid://coin",
@@ -618,6 +763,116 @@ end
     assert_eq!(g.field(id, "at"), Some(Variant::Float(7.0)));
     assert_eq!(g.field(id, "g"), Some(Variant::Float(0.5)));
     assert_eq!(g.field(id, "has"), Some(Variant::Bool(true)));
+}
+
+#[test]
+fn the_save_kit_keeps_backups_migrates_and_travels_as_a_code() {
+    let dir = SaveDir::new("kit");
+    // Version 1 of the game: two nights, so the first is a backup.
+    let v1 = r#"
+export = { ok = false, code = "" }
+function ready(self)
+  saves.setup({ version = 1, backups = 2 })
+  saves.write("night", { money = 5 })
+  self.ok = saves.write("night", { money = 9 })
+  self.code = saves.code("night")
+end
+"#;
+    let (mut g, id) = saver(v1, dir.store());
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "ok"), Some(Variant::Bool(true)));
+    let Some(Variant::String(code)) = g.field(id, "code") else {
+        panic!("no code")
+    };
+    assert!(code.starts_with("EMBER1."), "{code}");
+    let text = std::fs::read_to_string(dir.0.join("night.ron")).unwrap();
+    assert!(text.starts_with("// ember save test-game 1 "), "{text}");
+    assert!(dir.0.join("night.1.ron").is_file());
+
+    // Version 2: the wings came; the old save is brought up to it.
+    let v2 = r#"
+export = { money = 0, wings = 0, damaged = true, old = 0, imported = false, why = "", back = 0, refused = "" }
+function ready(self)
+  saves.setup({ version = 2, migrate = {
+    [2] = function(d) d.wings = { "dinosaurs" } end,
+  } })
+  local d, damaged = saves.read("night")
+  self.money, self.wings, self.damaged = d.money, #d.wings, damaged
+  self.old = saves.backup("night", 1).money
+end
+function process(self, dt)
+  if self.imported then return end
+  local ok, why = saves.import("other", CODE)
+  self.imported, self.why = ok, why or ""
+  self.back = saves.read("other").money
+  local no, err = saves.import("other", "EMBER1.nonsense")
+  self.refused = err
+end
+"#
+    .replace("CODE", &format!("{code:?}"));
+    let (mut g, id) = saver(&v2, dir.store());
+    g.frames(2);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "money"), Some(Variant::Int(9)));
+    assert_eq!(g.field(id, "wings"), Some(Variant::Int(1)));
+    assert_eq!(g.field(id, "damaged"), Some(Variant::Bool(false)));
+    assert_eq!(g.field(id, "old"), Some(Variant::Int(5)));
+    assert_eq!(g.field(id, "imported"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(id, "why"), Some(Variant::String(String::new())));
+    assert_eq!(g.field(id, "back"), Some(Variant::Int(9)));
+    assert_eq!(
+        g.field(id, "refused"),
+        Some(Variant::String("the save is damaged".into()))
+    );
+
+    // A crash cut the slot: the backup is played, the cut one kept aside.
+    let cut = std::fs::read_to_string(dir.0.join("night.ron")).unwrap();
+    std::fs::write(dir.0.join("night.ron"), &cut[..cut.len() - 4]).unwrap();
+    let reader = r#"
+export = { money = 0, damaged = false }
+function ready(self)
+  local d, damaged = saves.read("night")
+  self.money, self.damaged = d.money, damaged
+end
+"#;
+    let (mut g, id) = saver(reader, dir.store());
+    g.frames(1);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(g.field(id, "money"), Some(Variant::Int(5)));
+    assert_eq!(g.field(id, "damaged"), Some(Variant::Bool(true)));
+    assert!(dir.0.join("night.bad.ron").is_file());
+}
+
+#[test]
+fn a_bad_slot_or_setup_is_a_script_error() {
+    let (tree, ids) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let s = r#"
+function ready(self)
+  saves.write("a.b", 1)
+end
+"#;
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    let errors = g.errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("is not a slot"),
+        "{errors:?}"
+    );
+    let _ = ids;
+    let (tree, _) = tree_of(&[("S", Some("scripts/s.luau"))]);
+    let s = r#"
+function ready(self)
+  saves.setup({ migrate = { [2] = "not a function" } })
+end
+"#;
+    let mut g = Game::new(tree, &[("scripts/s.luau", s)]);
+    g.frames(1);
+    let errors = g.errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("`migrate` maps"),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -895,6 +1150,43 @@ function process(self, dt) self.ticks += 1 end
     assert!(g.errors()[0].contains("\"sometimes\" is not"));
 }
 
+#[test]
+fn scripts_read_and_write_a_disabled_mode() {
+    let boss = r#"
+export = { before = "", after = "" }
+function ready(self)
+  local worker = self:get_node("../Worker")
+  self.before = worker:process_mode()
+  worker:set_process_mode("disabled")
+  self.after = worker:process_mode()
+end
+"#;
+    let worker = r#"
+export = { ticks = 0 }
+function process(self, dt) self.ticks += 1 end
+"#;
+    let (tree, ids) = tree_of(&[
+        ("Boss", Some("scripts/boss.luau")),
+        ("Worker", Some("scripts/worker.luau")),
+    ]);
+    let mut g = Game::new(
+        tree,
+        &[("scripts/boss.luau", boss), ("scripts/worker.luau", worker)],
+    );
+    g.frames(3);
+    assert_eq!(g.errors(), Vec::<String>::new());
+    assert_eq!(
+        g.field(ids[0], "before"),
+        Some(Variant::String("inherit".into()))
+    );
+    assert_eq!(
+        g.field(ids[0], "after"),
+        Some(Variant::String("disabled".into()))
+    );
+    // Disabled in the boss's `ready`: the worker never processed.
+    assert_eq!(g.field(ids[1], "ticks"), Some(Variant::Int(0)));
+}
+
 // --- Hot reload (v0.3 U2) ---
 
 /// Script files the test edits while the game runs.
@@ -1020,4 +1312,344 @@ fn a_changed_module_reaches_the_scripts_that_require_it() {
     for id in ids {
         assert_eq!(g.field(id, "x"), Some(Variant::Int(7)));
     }
+}
+
+// --- v0.4 Q2: the library nodes, groups, rays ---
+
+fn spawn<N: ember_scene::Node>(tree: &mut NodeTree, node: N) -> NodeId {
+    let root = tree.root().unwrap();
+    let id = tree.insert(node);
+    tree.attach(id, root).unwrap();
+    id
+}
+
+fn rooted(script: &str) -> NodeTree {
+    let mut tree = NodeTree::with_root(Node2D::new());
+    let root = tree.root().unwrap();
+    tree.set_script(root, ScriptRef::new(script));
+    tree
+}
+
+#[test]
+fn scripts_start_and_stop_library_nodes() {
+    let mut tree = rooted("scripts/a.luau");
+    let timer = spawn(&mut tree, Timer::new(9.0).named("Wait"));
+    let tween = spawn(
+        &mut tree,
+        ember_scene::Tween::to("position", Vec2::new(8.0, 0.0), 1.0)
+            .named("Slide")
+            .paused(),
+    );
+    let camera = spawn(&mut tree, ember_scene::Camera2D::new().named("View"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { left = float(0), moving = false }
+function ready(self)
+    self:get_node("Wait"):start(2)
+    self:get_node("Slide"):play()
+    self:get_node("View"):shake(3, 5)
+end
+function process(self)
+    self.left = self:get_node("Wait"):time_left()
+    self.moving = self:get_node("Slide"):is_playing()
+    if time.frame() == 2 then self:get_node("Wait"):stop() end
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let t = g.tree.get_as::<Timer>(timer).unwrap();
+    assert_eq!(t.wait_time, 2.0);
+    assert!(!t.is_stopped() && t.time_left() < 2.0);
+    assert!(
+        g.tree
+            .get_as::<ember_scene::Tween>(tween)
+            .unwrap()
+            .is_running()
+    );
+    let root = g.tree.root().unwrap();
+    let x = g.tree.global_position(root).x;
+    assert!(x > 0.0, "the tween moves the root: {x}");
+    let cam = g.tree.get_as::<ember_scene::Camera2D>(camera).unwrap();
+    assert!(cam.is_shaking());
+    g.frames(2);
+    assert!(g.tree.get_as::<Timer>(timer).unwrap().is_stopped());
+}
+
+#[test]
+fn a_method_of_another_class_is_not_there_and_a_scripts_own_comes_first() {
+    let mut tree = rooted("scripts/a.luau");
+    spawn(&mut tree, Shape2D::default());
+    let timer = spawn(&mut tree, Timer::new(1.0).named("Own"));
+    tree.set_script(timer, ScriptRef::new("scripts/own.luau"));
+    let mut g = Game::new(
+        tree,
+        &[
+            (
+                "scripts/a.luau",
+                r#"
+function ready(self)
+    assert(self:get_node("Shape2D").start == nil)
+    assert(self:get_node("Shape2D").shake == nil)
+    assert(self:get_node("Own"):node_name() == "Own")
+end
+"#,
+            ),
+            (
+                "scripts/own.luau",
+                r#"
+export = { ran = false }
+function start(self) self.ran = true end
+function ready(self) self:start() end
+"#,
+            ),
+        ],
+    );
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert!(
+        g.tree.get_as::<Timer>(timer).unwrap().is_stopped(),
+        "the script's own `start` ran, not the timer's"
+    );
+}
+
+#[test]
+fn a_node_knows_its_place_its_family_and_its_groups() {
+    let mut tree = rooted("scripts/a.luau");
+    let root = tree.root().unwrap();
+    tree.get_as_mut::<Node2D>(root).unwrap().transform.position = Vec2::new(10.0, 5.0);
+    let a = tree.insert(Node2D::new().named("A").at(Vec2::new(1.0, 2.0)));
+    tree.attach(a, root).unwrap();
+    tree.add_to_group(a, "loot");
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+function ready(self)
+    local a = self:children()[1]
+    assert(a:parent() == self and self:parent() == nil)
+    assert(a:global_position() == vec2(11, 7))
+    assert(self:global_position() == vec2(10, 5))
+    assert(a:is_in_group("loot") and a:groups()[1] == "loot")
+    assert(a:remove_from_group("loot") and not a:is_in_group("loot"))
+    assert(a:add_to_group("gold") and #tree.group("gold") == 1)
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+}
+
+#[test]
+fn a_ray_says_what_it_hit_where_and_on_which_side() {
+    let mut tree = rooted("scripts/a.luau");
+    let wall = spawn(
+        &mut tree,
+        ember_scene::StaticBody2D::default().at(Vec2::new(50.0, 0.0)),
+    );
+    let shape = tree.insert(ember_scene::CollisionShape2D::rect(Vec2::new(20.0, 20.0)));
+    tree.attach(shape, wall).unwrap();
+    let mut g = Game::new(tree, &[]);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let sink = said.clone();
+    g.host = LuaHost::from_sources([(
+        "scripts/a.luau",
+        "function physics_process(self) local h = physics.ray(vec2(0,0), vec2(100,0)); print(h.node:node_name(), h.normal.x, h.distance); assert(physics.ray(vec2(0,0), vec2(0,100)) == nil and physics.ray(vec2(0,0), vec2(100,0), 2) == nil) end",
+    )])
+    .unwrap()
+    .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+    let mut tree = std::mem::take(&mut g.tree);
+    tree.flush(&mut g.servers());
+    tree.physics_process(&mut g.servers(), 1.0 / 60.0);
+    assert_eq!(tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(*said.lock().unwrap(), vec!["StaticBody2D\t-1\t40"]);
+}
+
+#[test]
+fn a_seed_makes_math_random_draw_the_same_numbers() {
+    let draws = |seed: u32| {
+        let mut g = Game::new(rooted("scripts/a.luau"), &[]);
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let sink = said.clone();
+        g.host = LuaHost::from_sources([(
+            "scripts/a.luau",
+            "function ready(self) print(math.random(1, 1000000), math.random()) end",
+        )])
+        .unwrap()
+        .with_random_seed(seed)
+        .with_print(move |l| sink.lock().unwrap().push(l.to_string()));
+        let mut tree = std::mem::take(&mut g.tree);
+        tree.flush(&mut g.servers());
+        assert_eq!(tree.take_script_errors(), Vec::<String>::new());
+        said.lock().unwrap().clone()
+    };
+    assert_eq!(draws(7), draws(7));
+    assert_ne!(draws(7), draws(8));
+}
+
+#[test]
+fn every_finger_reaches_a_script() {
+    use ember_input::{TouchPhase, TouchPoint};
+    let mut g = Game::new(
+        rooted("scripts/a.luau"),
+        &[(
+            "scripts/a.luau",
+            r#"
+function process(self)
+    local t = input.touches()
+    assert(#t == 2 and t[1].id == 4 and t[1].phase == "held")
+    assert(t[2].phase == "started" and t[2].position == vec2(3, 9))
+end
+"#,
+        )],
+    );
+    g.input.touch_points = vec![
+        TouchPoint::new(4, Vec2::ZERO, TouchPhase::Stationary),
+        TouchPoint::new(7, Vec2::new(3.0, 9.0), TouchPhase::Started),
+    ];
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+}
+
+/// H2: a HUD asks how tall the screen is.
+#[test]
+fn a_script_reads_the_size_of_the_screen() {
+    use ember_servers::RenderingServer as _;
+    let mut tree = NodeTree::new();
+    let t = tree.insert(Timer::new(1.0).named("Hud"));
+    tree.set_root(t);
+    tree.set_script(t, ScriptRef::new("scripts/a.luau"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            "export = { tall = float(0) }\nfunction process(self) self.tall = tree.view_size().y end",
+        )],
+    );
+    g.render
+        .begin_frame(ember_core::math::Rect::new(0.0, 0.0, 270.0, 600.0));
+    g.render.end_frame();
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(g.field(t, "tall"), Some(Variant::Float(600.0)));
+}
+
+/// `is_valid` is for a node that may be gone: it says so, with no error.
+#[test]
+fn is_valid_is_false_for_a_node_that_was_freed() {
+    let mut tree = NodeTree::new();
+    let root = tree.insert(Timer::new(1.0).named("Root"));
+    tree.set_root(root);
+    tree.set_script(root, ScriptRef::new("scripts/a.luau"));
+    spawn(&mut tree, Timer::new(1.0).named("Gone"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            "export = { was = false, is = true }\n\
+             function ready(self) self.other = self:get_node('Gone') self.was = self.other:is_valid() self.other:free() end\n\
+             function process(self) self.is = self.other:is_valid() end",
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    assert_eq!(g.field(root, "was"), Some(Variant::Bool(true)));
+    assert_eq!(g.field(root, "is"), Some(Variant::Bool(false)));
+}
+
+// --- v0.4 L2: materials ---
+
+#[test]
+fn a_script_reads_and_sets_a_materials_parameters() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut fade = Shape2D::default().named("Fade");
+    fade.material = "dissolve".into();
+    let fade = spawn(&mut tree, fade);
+    spawn(&mut tree, Shape2D::default().named("Bare"));
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { before = float(0), after = float(0) }
+function ready(self)
+    local fade = self:get_node("Fade")
+    self.before = fade:material_param("progress")
+    fade:set_material_param("progress", 1)
+    fade:set_material_param("edge_color", { r = 0, g = 1, b = 0, a = 1 })
+    self.after = fade:material_param("progress")
+    fade:set_material_param("grain", 6)
+    fade:set_material_param("grain", nil)
+    assert(self.material_param == nil)
+    local ok, e = pcall(function() fade:set_material_param("progres", 1) end)
+    assert(not ok and string.find(tostring(e), "has no parameter `progres`", 1, true), tostring(e))
+    ok, e = pcall(function() fade:set_material_param("progress", "half") end)
+    assert(not ok and string.find(tostring(e), "is a number", 1, true), tostring(e))
+    ok, e = pcall(function() self:get_node("Bare"):material_param("x") end)
+    assert(not ok and string.find(tostring(e), "`Bare` has no material", 1, true), tostring(e))
+end
+"#,
+        )],
+    );
+    g.frames(1);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let root = g.tree.root().unwrap();
+    assert_eq!(g.field(root, "before"), Some(Variant::Float(0.5)));
+    assert_eq!(g.field(root, "after"), Some(Variant::Float(1.0)));
+    let s = g.tree.get_as::<Shape2D>(fade).unwrap();
+    assert_eq!(
+        s.material_params.get("progress"),
+        Some(&Variant::Float(1.0))
+    );
+    assert_eq!(
+        s.material_params.get("edge_color"),
+        Some(&Variant::Color(ember_core::Color::rgba(0.0, 1.0, 0.0, 1.0)))
+    );
+    assert_eq!(s.material_params.get("grain"), None, "nil resets");
+}
+
+#[test]
+fn a_script_tweens_a_materials_parameter() {
+    let mut tree = rooted("scripts/a.luau");
+    let mut toy = Shape2D::default().named("Toy");
+    toy.material = "dissolve".into();
+    let toy = spawn(&mut tree, toy);
+    let fade = tree.insert(ember_scene::Tween::default().named("Fade").paused());
+    tree.attach(fade, toy).unwrap();
+    let mut g = Game::new(
+        tree,
+        &[(
+            "scripts/a.luau",
+            r#"
+export = { seen = float(0) }
+function ready(self)
+    local fade = self:get_node("Toy/Fade")
+    fade.property = "material_params/progress"
+    fade.from = 0
+    fade.to = 1
+    fade.duration = 1
+    fade:play()
+end
+function process(self)
+    self.seen = self:get_node("Toy"):material_param("progress")
+end
+"#,
+        )],
+    );
+    g.frames(2);
+    assert_eq!(g.tree.take_script_errors(), Vec::<String>::new());
+    let s = g.tree.get_as::<Shape2D>(toy).unwrap();
+    assert_eq!(
+        s.material_params.get("progress"),
+        Some(&Variant::Float(0.5))
+    );
+    let root = g.tree.root().unwrap();
+    // The script runs before the tween in a frame: it saw the first step.
+    assert_eq!(g.field(root, "seen"), Some(Variant::Float(0.25)));
 }

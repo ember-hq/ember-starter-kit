@@ -22,6 +22,67 @@ fn ron<T: Serialize>(v: &T) -> String {
     ron::to_string(v).unwrap_or_default()
 }
 
+/// A key's name on a keycap: arrows with their mark ("← Left"), Escape
+/// as "Esc", else its name.
+fn key_cap(k: &ember_input::Key) -> String {
+    let name = ron(k);
+    match name.as_str() {
+        "Left" => "←  Left".into(),
+        "Right" => "→  Right".into(),
+        "Up" => "↑  Up".into(),
+        "Down" => "↓  Down".into(),
+        "Escape" => "Esc".into(),
+        "Enter" => "Return".into(),
+        _ => name,
+    }
+}
+
+/// A pad button's name on a keycap ("D-pad ←", "Pad South").
+fn pad_cap(b: &ember_input::GamepadButton) -> String {
+    let name = ron(b);
+    match name.as_str() {
+        "DPadLeft" => "D-pad ←".into(),
+        "DPadRight" => "D-pad →".into(),
+        "DPadUp" => "D-pad ↑".into(),
+        "DPadDown" => "D-pad ↓".into(),
+        _ => format!("Pad {name}"),
+    }
+}
+
+/// Each of `a`'s bindings as a keycap shows it, keys first, then pad
+/// buttons, pad axes, mouse buttons and swipes (the order [`unbind`]
+/// counts in).
+pub fn binding_caps(a: &Action) -> Vec<String> {
+    let mut caps: Vec<String> = a.keys.iter().map(key_cap).collect();
+    caps.extend(a.gamepad.iter().map(pad_cap));
+    caps.extend(a.axes.iter().map(|x| format!("Pad {}", ron(x))));
+    caps.extend(a.mouse.iter().map(|m| format!("Mouse {}", ron(m))));
+    caps.extend(a.swipe.iter().map(|s| format!("Swipe {}", ron(s))));
+    caps
+}
+
+/// Remove `a`'s binding number `index`, counted as [`binding_caps`]
+/// lists them; `false` when there is none.
+pub fn unbind(a: &mut Action, index: usize) -> bool {
+    let mut i = index;
+    macro_rules! take {
+        ($v:expr) => {
+            if i < $v.len() {
+                $v.remove(i);
+                return true;
+            }
+            i -= $v.len();
+        };
+    }
+    take!(a.keys);
+    take!(a.gamepad);
+    take!(a.axes);
+    take!(a.mouse);
+    take!(a.swipe);
+    let _ = i;
+    false
+}
+
 /// The comment lines a file starts with (its header).
 pub(crate) fn header(text: &str) -> String {
     text.lines()
@@ -100,7 +161,7 @@ pub fn write_project(original: &str, before: &Project, after: &Project) -> Strin
 
 fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
     let mut text = original.to_string();
-    let fields: [(&str, String, String, bool); 11] = [
+    let fields: [(&str, String, String, bool); 15] = [
         ("name", ron(&b.name), ron(&a.name), false),
         ("slug", ron(&b.slug), ron(&a.slug), false),
         ("version", ron(&b.version), ron(&a.version), false),
@@ -120,6 +181,25 @@ fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
             "resizable",
             ron(&b.window.resizable),
             ron(&a.window.resizable),
+            true,
+        ),
+        (
+            "fullscreen",
+            ron(&b.window.fullscreen),
+            ron(&a.window.fullscreen),
+            true,
+        ),
+        (
+            "sharp_pixels",
+            ron(&b.window.sharp_pixels),
+            ron(&a.window.sharp_pixels),
+            true,
+        ),
+        ("fit", ron(&b.window.fit), ron(&a.window.fit), true),
+        (
+            "backdrop",
+            ron(&b.window.backdrop),
+            ron(&a.window.backdrop),
             true,
         ),
     ];
@@ -146,6 +226,9 @@ pub fn action_line(a: &Action) -> String {
             "gamepad: {}",
             list(a.gamepad.iter().map(ron).collect())
         ));
+    }
+    if !a.axes.is_empty() {
+        parts.push(format!("axes: {}", list(a.axes.iter().map(ron).collect())));
     }
     if !a.mouse.is_empty() {
         parts.push(format!(
@@ -175,6 +258,11 @@ pub fn binding_text(a: &Action) -> String {
                 .iter()
                 .map(|g| format!("pad {}", ron(g)))
                 .collect(),
+        ));
+    }
+    if !a.axes.is_empty() {
+        groups.push(join(
+            a.axes.iter().map(|g| format!("pad {}", ron(g))).collect(),
         ));
     }
     if !a.mouse.is_empty() {
@@ -343,6 +431,22 @@ mod tests {
     use super::*;
     use ember_input::{GamepadButton, Key};
 
+    #[test]
+    fn bindings_show_as_keycaps_and_unbind_one_by_one() {
+        let mut a = Action {
+            name: "left".into(),
+            keys: vec![Key::Left, Key::A],
+            gamepad: vec![GamepadButton::DPadLeft, GamepadButton::South],
+            ..Action::default()
+        };
+        assert_eq!(binding_caps(&a), ["←  Left", "A", "D-pad ←", "Pad South"]);
+        assert!(unbind(&mut a, 2), "the third: the D-pad");
+        assert_eq!(binding_caps(&a), ["←  Left", "A", "Pad South"]);
+        assert!(unbind(&mut a, 0));
+        assert!(!unbind(&mut a, 2), "only two left");
+        assert_eq!(binding_caps(&a), ["A", "Pad South"]);
+    }
+
     const PROJECT: &str = r#"// A game.
 // Two lines.
 (
@@ -368,12 +472,14 @@ mod tests {
         after.window.width = 1280;
         after.window.virtual_resolution = None;
         after.window.resizable = false;
+        after.window.fullscreen = true;
         let text = write_project(PROJECT, &before, &after);
         assert!(text.starts_with("// A game.\n// Two lines.\n(\n"));
         assert!(text.contains("    name: \"Afterglow II\",\n"));
         assert!(text.contains("        width: 1280,\n        height: 540,\n"));
         assert!(text.contains("        virtual_resolution: None,\n"));
         assert!(text.contains("        resizable: false,\n"), "{text}");
+        assert!(text.contains("        fullscreen: true,\n"), "{text}");
         assert_eq!(Project::from_ron(&text).unwrap(), after);
         // Nothing changed: the same bytes.
         assert_eq!(write_project(PROJECT, &before, &before), PROJECT);
@@ -411,5 +517,26 @@ mod tests {
             "// Inputs.\n(\n    actions: [\n        // Jumping.\n        (name: \"jump\", keys: [Space], gamepad: [South]),\n        (name: \"dash\", keys: [X]),\n        // Dev only.\n    ],\n)\n"
         );
         assert_eq!(binding_text(&map.actions[0]), "Space · pad South");
+    }
+
+    #[test]
+    fn a_stick_binding_is_written_on_its_line_and_read_back() {
+        let mut map = ActionMap::from_ron(ACTIONS).unwrap();
+        map.actions[0]
+            .axes
+            .push(ember_input::GamepadAxis::LeftStickLeft);
+        let text = write_actions(ACTIONS, &map);
+        assert!(
+            text.contains(
+                "(name: \"left\", keys: [Left, A], gamepad: [DPadLeft], axes: [LeftStickLeft]),"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("        // Jumping.\n"));
+        assert_eq!(ActionMap::from_ron(&text).unwrap(), map);
+        assert_eq!(
+            binding_text(&map.actions[0]),
+            "Left, A · pad DPadLeft · pad LeftStickLeft"
+        );
     }
 }

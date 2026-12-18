@@ -178,6 +178,30 @@ impl<'a> NodeContext<'a> {
         Some(hit)
     }
 
+    /// The first body a line from `from` to `to` (world points) meets on
+    /// the layers of `mask`, with the point and the side it hit (v0.4
+    /// Q2). The node is `None` for a shape the game registered itself. A
+    /// line that starts inside a shape does not meet it there. Bodies are
+    /// where the last physics step left them.
+    pub fn ray(
+        &mut self,
+        from: Vec2,
+        to: Vec2,
+        mask: u32,
+    ) -> Option<(ember_servers::physics::RayHit, Option<NodeId>)> {
+        let mask = ember_servers::CollisionMask::from_bits(mask);
+        let hit = self.physics.raycast(from, to, mask)?;
+        // The server does not say whose shape it was: ask what lies at
+        // the point, a hair inside.
+        let probe = ember_servers::physics::Shape::Circle { radius: 0.01 };
+        let body = self
+            .physics
+            .query_overlaps(&probe, hit.point - hit.normal * 0.005, mask)
+            .into_iter()
+            .find_map(|h| self.tree.physics_world().body_of(h));
+        Some((hit, body))
+    }
+
     /// [`KinematicBody2D::move_and_slide`](crate::KinematicBody2D::move_and_slide)
     /// for a body that is `id` (checked out or not).
     pub(crate) fn slide_body(&mut self, id: NodeId, body: &mut crate::KinematicBody2D) -> bool {
@@ -296,6 +320,64 @@ impl<'a> NodeContext<'a> {
         self.tree.request_quit();
     }
 
+    // --- The window (ADR-093) ---
+
+    /// Go fullscreen or back to a window, after this frame. The
+    /// editor's Play ignores it.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::Fullscreen(on));
+    }
+
+    /// Whether the window is fullscreen (`Input::fullscreen`).
+    pub fn is_fullscreen(&self) -> bool {
+        self.input().fullscreen
+    }
+
+    /// Put `text` on the system clipboard, after this frame.
+    pub fn copy_text(&mut self, text: impl Into<String>) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::CopyText(text.into()));
+    }
+
+    /// Save `text` as a file named `name` after this frame: in the
+    /// Downloads folder natively, never over a file; a download on the
+    /// web. `Input::exported` then says where it went.
+    pub fn save_file(&mut self, name: impl Into<String>, text: impl Into<String>) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::SaveFile {
+                name: name.into(),
+                text: text.into(),
+            });
+    }
+
+    /// Open the browser's file picker (`accept`: e.g. `".txt"`); the file
+    /// comes in as `Input::files`. `false` natively, where there is no
+    /// picker: files come in by drag and drop.
+    pub fn pick_file(&mut self, accept: Option<String>) -> bool {
+        let web = cfg!(target_arch = "wasm32");
+        if web {
+            self.tree
+                .request_platform(ember_core::PlatformRequest::PickFile { accept });
+        }
+        web
+    }
+
+    /// Show the `icon` shape of mouse pointer over the window from the
+    /// next frame until asked for another. Ask when the shape should
+    /// change, not every frame: each call is one request to the runner.
+    pub fn set_cursor(&mut self, icon: ember_core::CursorIcon) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::Cursor(icon));
+    }
+
+    /// Draw at most `fps` frames a second from the next frame, or as many
+    /// as the display shows (`None`). Ask when it changes, not every frame.
+    pub fn set_frame_cap(&mut self, fps: Option<u32>) {
+        self.tree
+            .request_platform(ember_core::PlatformRequest::FrameCap(fps));
+    }
+
     // --- Signals ---
 
     /// Call every `T` handler now, in connection order. Inside a handler
@@ -349,6 +431,74 @@ impl<'a> NodeContext<'a> {
         self.tree.disconnect::<T>(target);
     }
 
+    // --- Wiring a root (ADR-107) ---
+
+    /// Call `method` on the current node's first child of type `N` with
+    /// every `S` emitted anywhere in the tree. Made for a root's `ready`,
+    /// where the root only wires its children to each other:
+    ///
+    /// ```ignore
+    /// fn ready(&mut self, ctx: &mut NodeContext) {
+    ///     ctx.wire(Paddle::obey); // fn obey(&mut self, orders: &Orders)
+    ///     ctx.wire(Ball::obey);
+    /// }
+    /// ```
+    ///
+    /// Returns the child, or `None` with a warning when the current node
+    /// has no child of type `N` (nothing is connected then). The
+    /// connection targets the child, so it goes when the child is freed.
+    /// A child does not hear what is emitted during its own callback
+    /// (it is out of the tree until the callback returns): a node that
+    /// should hear the answer to its own signal emits it with
+    /// [`emit_deferred`](Self::emit_deferred).
+    pub fn wire<S: Signal, N: Node>(
+        &mut self,
+        method: impl Fn(&mut N, &S) + Send + Sync + 'static,
+    ) -> Option<NodeId> {
+        self.relay(move |n: &mut N, s: &S| {
+            method(n, s);
+            None::<()>
+        })
+    }
+
+    /// [`wire`](Self::wire) for a method that answers: its answer, when
+    /// it gives one, is emitted in turn, as any `ctx.emit` would.
+    ///
+    /// ```ignore
+    /// // fn point_scored(&mut self, p: &PointScored) -> Option<Orders>
+    /// ctx.relay(Hud::point_scored);
+    /// ```
+    pub fn relay<S: Signal, N: Node, A: Signal>(
+        &mut self,
+        method: impl Fn(&mut N, &S) -> Option<A> + Send + Sync + 'static,
+    ) -> Option<NodeId> {
+        let Some((child, _)) = self.children_of::<N>().next() else {
+            let class = std::any::type_name::<N>()
+                .rsplit("::")
+                .next()
+                .unwrap_or("?");
+            ember_core::log_warn!(
+                "⚠️  wire: the node has no child of type {class}, so it hears no {}",
+                std::any::type_name::<S>()
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or("?")
+            );
+            return None;
+        };
+        self.connect::<S>(child, move |ctx, signal| {
+            let me = ctx.current_id();
+            let answer = ctx
+                .tree()
+                .get_as_mut::<N>(me)
+                .and_then(|n| method(n, signal));
+            if let Some(answer) = answer {
+                ctx.emit(answer);
+            }
+        });
+        Some(child)
+    }
+
     // --- Scripts (ADR-068) ---
 
     /// Run `target`'s script function `method` with `args`, now: what a
@@ -377,7 +527,16 @@ impl<'a> NodeContext<'a> {
         };
         let outer = self.current;
         self.current = target;
+        // Its time counts for its own script (v0.4 D3).
+        let path = match self.tree.profiling() {
+            true => self.tree.script(target).map(|s| s.path.clone()),
+            false => None,
+        };
+        let timed = path.is_some() && self.tree.profiler_mut().script_begin();
         let result = host.call_method(instance, method, &args, node.as_mut(), self);
+        if let (true, Some(path)) = (timed, &path) {
+            self.tree.profiler_mut().script_end(path);
+        }
         self.current = outer;
         self.tree.check_in(target, node);
         match result {

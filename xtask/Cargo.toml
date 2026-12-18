@@ -2,10 +2,13 @@
 name = "xtask"
 version.workspace = true
 edition.workspace = true
-description = "Ember workspace checks: layer rules and macroquad imports."
+description = "Ember workspace checks (layer rules, macroquad imports) and the editor icon build."
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde_json = "1"
+serde_json = "1"# `icons` (v0.4 D7.2): the editor's SVG icons become PNG sheets here, so
+# the editor itself needs no SVG library. No text, fonts or raster images.
+resvg = { version = "0.51", default-features = false }
+png.workspace = true

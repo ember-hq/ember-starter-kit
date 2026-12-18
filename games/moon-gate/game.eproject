@@ -4,7 +4,7 @@
     format: 1,
     name: "Moon Gate",
     slug: "moon-gate",
-    version: "0.3.0",
+    version: "0.4.0",
     window: (
         title: Some("Moon Gate - Powered by Ember"),
         width: 480,

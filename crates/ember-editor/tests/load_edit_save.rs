@@ -178,3 +178,56 @@ fn a_document_without_a_file_cannot_save() {
     doc.save_as(&path).unwrap();
     assert_eq!(doc.path(), Some(path.as_path()));
 }
+
+/// The `uid: "…"` line of a saved scene.
+fn uid_of(path: &std::path::Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = text.lines().find(|l| l.trim_start().starts_with("uid:"));
+    line.unwrap().trim().to_string()
+}
+
+#[test]
+fn saving_as_another_file_gives_the_copy_a_new_uid() {
+    let first = temp_scene();
+    let mut doc = open();
+    doc.save_as(&first).unwrap();
+    let uid = uid_of(&first);
+    assert_ne!(uid, uid_of(&fixture()), "a copy of the fixture");
+
+    // Saving again, under its own name or spelled another way, keeps it.
+    doc.save().unwrap();
+    assert_eq!(uid_of(&first), uid);
+    let dir = first.parent().unwrap();
+    doc.save_as(dir.join(".").join("player.escene")).unwrap();
+    assert_eq!(uid_of(&first), uid);
+
+    // Another file is another copy: a new uid there, named after it.
+    let second = dir.join("enemy.escene");
+    doc.save_as(&second).unwrap();
+    let copy = uid_of(&second);
+    assert_ne!(copy, uid);
+    assert!(copy.contains("uid://enemy_"), "{copy}");
+    assert_eq!(uid_of(&first), uid, "the first file is untouched");
+}
+
+#[test]
+fn a_node_without_bounds_or_size_is_outlined_by_what_it_drew() {
+    // `Player` draws a ring of radius 6 (2 thick) at `position` and says
+    // nothing of its size: before a frame it is a small marker; after
+    // one, the ring's box.
+    let doc = open();
+    let player = doc.root();
+    let position = match doc.tree().get(player).unwrap().get_property("position") {
+        Some(Variant::Vec2(p)) => p,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(doc.drawn_bounds(player), None);
+    doc.record_drawn(&MockRenderer::new());
+    let ring = Rect::new(position.x - 7.0, position.y - 7.0, 14.0, 14.0);
+    assert_eq!(doc.drawn_bounds(player), Some(ring));
+    let (to_scene, rect) = ember_editor::app::preview::node_box(&doc, player).unwrap();
+    assert_eq!(rect, ring);
+    assert_eq!(to_scene, doc.tree().global_transform(player));
+    // A `Block` has a `size`: it keeps that box.
+    assert_eq!(doc.drawn_bounds(sprite(&doc)), None);
+}

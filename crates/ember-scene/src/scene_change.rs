@@ -51,7 +51,7 @@ impl<'a> SceneLibrary<'a> {
             Some(assets) => {
                 let root = scene.instantiate_with(classes, assets, tree)?;
                 for failed in crate::attach_resources(tree, root, assets) {
-                    eprintln!("⚠️  scene change: {failed}");
+                    ember_core::log_error!("⚠️  scene change: {failed}");
                 }
                 Ok(root)
             }

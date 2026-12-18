@@ -79,6 +79,9 @@ macro_rules! stack_container {
             pub spacing: f32,
             /// Space kept free inside the box.
             pub padding: Margins,
+            /// Hidden children take no room (and no spacing). Off: a
+            /// hidden child keeps its place, as before v0.4.
+            pub collapse_hidden: bool,
         }
 
         impl $name {
@@ -88,7 +91,15 @@ macro_rules! stack_container {
                     base: ControlBase::new(),
                     spacing: 0.0,
                     padding: Margins::ZERO,
+                    collapse_hidden: false,
                 }
+            }
+
+            /// Hidden children take no room ([`collapse_hidden`](Self::collapse_hidden)):
+            /// a list filtered by a search, pages of which one shows.
+            pub fn collapsing_hidden(mut self) -> Self {
+                self.collapse_hidden = true;
+                self
             }
 
             pub fn with_spacing(mut self, spacing: f32) -> Self {
@@ -151,6 +162,10 @@ macro_rules! stack_container {
 
             fn arrange_children(&self, content: Rect, children: &[ChildLayout]) -> Option<Vec<Rect>> {
                 Some(stack($axis, content, children, self.spacing))
+            }
+
+            fn collapses_hidden(&self) -> bool {
+                self.collapse_hidden
             }
         }
 

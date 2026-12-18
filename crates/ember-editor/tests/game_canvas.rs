@@ -8,7 +8,7 @@ mod nodes;
 use ember_core::math::Rect;
 use ember_core::{Color, MainLoop};
 use ember_editor::Document;
-use ember_editor::app::{EditorApp, build_app_tree, preview_camera};
+use ember_editor::app::{EditorApp, build_app_tree, game_camera, preview_camera};
 use ember_input::{Input, InputSink, Key};
 use ember_scene::{PackedScene, SceneLoop};
 use ember_servers::{Camera2d, MockAudio, MockRenderer, RecordedCall};
@@ -88,9 +88,15 @@ fn box_on_screen(e: &Editor) -> Vec2 {
     found.expect("the box was drawn")
 }
 
-/// Where the preview puts a point of the game's canvas.
+/// Where the preview puts a point of the game's canvas: through the
+/// edit view's camera, or the Game tab's while playing.
 fn expected(e: &Editor, canvas: Vec2) -> Vec2 {
-    preview_camera(Some(VIEWPORT), &app(e).layout).world_to_screen(canvas)
+    let camera = if app(e).is_playing() {
+        game_camera(Some(VIEWPORT), &app(e).layout)
+    } else {
+        preview_camera(Some(VIEWPORT), &app(e).layout)
+    };
+    camera.world_to_screen(canvas)
 }
 
 #[test]

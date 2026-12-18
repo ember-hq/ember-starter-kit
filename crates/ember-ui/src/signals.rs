@@ -49,8 +49,9 @@ pub struct TextSubmitted {
 }
 
 /// Let scripts connect to the controls' signals by name (ADR-068):
-/// `clicked`, `text_changed` (text), `text_submitted` (text) and
-/// `value_changed` (value). The game's script host calls it once.
+/// `clicked`, `text_changed` (text), `text_submitted` (text),
+/// `value_changed` (value) and `option_picked` (index from 0, name).
+/// The game's script host calls it once.
 pub fn register_script_signals() {
     use ember_core::Variant;
     use ember_scene::{ScriptArg, register_signal};
@@ -69,5 +70,15 @@ pub fn register_script_signals() {
         "value_changed",
         |s| s.bar,
         |s| vec![ScriptArg::Value(Variant::Float(f64::from(s.value)))],
+    );
+    register_signal::<crate::OptionPicked>(
+        "option_picked",
+        |s| s.control,
+        |s| {
+            vec![
+                ScriptArg::Value(Variant::Int(s.index as i64)),
+                ScriptArg::Value(Variant::String(s.text.clone())),
+            ]
+        },
     );
 }

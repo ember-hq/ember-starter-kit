@@ -1,6 +1,7 @@
 //! The `Control` trait and the state every control embeds.
 
 use crate::{Anchors, Measure, Theme, UiDrawContext};
+use ember_core::CursorIcon;
 use ember_core::math::Rect;
 use ember_input::{Key, MouseButton};
 use ember_scene::{DrawContext, Node, NodeContext, NodeId, Signal};
@@ -33,6 +34,11 @@ pub struct ControlBase {
     /// The left mouse button went down on this control and has not been
     /// released yet; it still gets `on_mouse_up` if the pointer left.
     pub pressed: bool,
+    /// Focused, and the focus came from the keyboard (Tab, the arrows, a
+    /// gamepad) rather than a click: the control shows its focus ring
+    /// even where the theme hides rings after a click (the web's
+    /// `:focus-visible`). Written by the UI root.
+    pub focus_visible: bool,
     /// The UI root's theme, handed down during layout.
     pub theme: Arc<Theme>,
     /// In a `VBox` / `HBox`: take a share of the room left on the main
@@ -42,7 +48,37 @@ pub struct ControlBase {
     /// tree order, outside its subtree) do not see it while it is over
     /// this control. For popups, menus and dialogs.
     pub blocks_pointer: bool,
+    /// Keyboard focus stays in this control's subtree while it shows:
+    /// Tab and the arrows only move among its controls, a click outside
+    /// does not take the focus, and a control outside that had it loses
+    /// it. For a modal dialog. With several, the last in tree order wins.
+    pub traps_focus: bool,
+    /// Shown near the pointer once it rests on the control (empty: no
+    /// tooltip). See [`crate::tooltip`].
+    pub tooltip: String,
+    /// The pointer's look over this control (and while dragging from
+    /// it) instead of its own [`Control::cursor`]: a label that scrubs
+    /// a number shows the left–right arrows. `None`: the control's own.
+    pub cursor: Option<CursorIcon>,
+    /// What the last layout pass placed it with ([`LayoutKey`]): a
+    /// control moved or shown after it is laid out again before the
+    /// frame is drawn.
+    pub(crate) laid_out: Option<LayoutKey>,
+    /// An [`OptionButton`](crate::OptionButton) was clicked: its root
+    /// opens or closes its list after routing.
+    pub(crate) popup_request: bool,
     outbox: Vec<PendingSignal>,
+}
+
+/// The settings a control's place comes from: anchors, offset, minimum
+/// size and visibility.
+pub(crate) type LayoutKey = (Anchors, Vec2, Vec2, bool);
+
+impl ControlBase {
+    /// Its [`LayoutKey`] now.
+    pub(crate) fn layout_key(&self) -> LayoutKey {
+        (self.anchors, self.offset, self.min_size, self.visible)
+    }
 }
 
 impl Default for ControlBase {
@@ -56,9 +92,15 @@ impl Default for ControlBase {
             focused: false,
             hovered: false,
             pressed: false,
+            focus_visible: false,
             theme: Arc::new(Theme::dark()),
             expand: false,
             blocks_pointer: false,
+            traps_focus: false,
+            tooltip: String::new(),
+            cursor: None,
+            laid_out: None,
+            popup_request: false,
             outbox: Vec::new(),
         }
     }
@@ -76,9 +118,15 @@ impl Clone for ControlBase {
             focused: self.focused,
             hovered: self.hovered,
             pressed: self.pressed,
+            focus_visible: self.focus_visible,
             theme: Arc::clone(&self.theme),
             expand: self.expand,
             blocks_pointer: self.blocks_pointer,
+            traps_focus: self.traps_focus,
+            tooltip: self.tooltip.clone(),
+            cursor: self.cursor,
+            laid_out: self.laid_out,
+            popup_request: false,
             outbox: Vec::new(),
         }
     }
@@ -95,6 +143,8 @@ impl std::fmt::Debug for ControlBase {
             .field("focused", &self.focused)
             .field("hovered", &self.hovered)
             .field("pressed", &self.pressed)
+            .field("tooltip", &self.tooltip)
+            .field("cursor", &self.cursor)
             .field("queued_signals", &self.outbox.len())
             .finish()
     }
@@ -202,6 +252,15 @@ pub trait Control: Node {
         self.min_size()
     }
 
+    /// [`Control::measure`] depends on the `available` size it is given.
+    /// Default `false`: the size comes from the control's own content, so
+    /// one layout pass measures it once and reuses the result at every
+    /// level (most controls). A control whose size follows the space the
+    /// parent offers returns `true`, and is measured again each time.
+    fn measure_uses_available(&self) -> bool {
+        false
+    }
+
     /// Combine the control's own desired size with its children's
     /// (measured first, bottom-up). Containers override this; the default
     /// ignores children.
@@ -242,6 +301,14 @@ pub trait Control: Node {
     /// holds (e.g. `ScrollContainer`'s content height).
     fn children_arranged(&mut self, _rects: &[Rect]) {}
 
+    /// Hidden children take no room: they are left out when this
+    /// control measures and arranges its children (a `VBox` or `HBox`
+    /// [collapsing hidden](crate::VBox::collapsing_hidden) ones). Off by
+    /// default: a hidden child keeps its place.
+    fn collapses_hidden(&self) -> bool {
+        false
+    }
+
     // --- Input (routed by `UiRoot`, ADR-036) ---
 
     fn focusable(&self) -> bool {
@@ -263,11 +330,62 @@ pub trait Control: Node {
     fn on_mouse_leave(&mut self) {}
     fn on_mouse_down(&mut self, _button: MouseButton, _pos: Vec2) {}
     fn on_mouse_up(&mut self, _button: MouseButton, _pos: Vec2) {}
+    /// The left button went down on this control and is still held:
+    /// called every frame of the drag with the pointer's position
+    /// (screen pixels), wherever it went, the frame of the press
+    /// included. A splitter follows it.
+    fn on_mouse_drag(&mut self, _pos: Vec2) {}
+    /// A second left press close to the first one (in time and place,
+    /// [`DOUBLE_CLICK_TIME`](crate::DOUBLE_CLICK_TIME)) while the
+    /// pointer is over this control; sent after its `on_mouse_down`.
+    fn on_double_click(&mut self, _pos: Vec2) {}
+    /// The pointer's look while it is over this control, or dragging
+    /// from it ([`CursorIcon::Default`] for most).
+    fn cursor(&self) -> CursorIcon {
+        CursorIcon::Default
+    }
+    /// The wheel moved over this control: `delta` screen points, up
+    /// (away from the user) positive. A trackpad sends a little every
+    /// frame, a mouse wheel [`NOTCH_POINTS`](ember_input::NOTCH_POINTS)
+    /// a notch.
     fn on_mouse_wheel(&mut self, _delta: f32) {}
+    /// The wheel moved over this control on both axes: `delta` screen
+    /// points (x: a trackpad's sideways swipe or a tilting wheel,
+    /// positive towards the left; y as [`on_mouse_wheel`](Self::on_mouse_wheel)),
+    /// with the modifiers held (Shift turns a wheel sideways for a
+    /// control that scrolls both ways). Default: the vertical part to
+    /// `on_mouse_wheel`, which most controls implement.
+    fn on_mouse_wheel_2d(&mut self, delta: Vec2, _mods: KeyMods) {
+        self.on_mouse_wheel(delta.y);
+    }
     fn on_key_press(&mut self, _key: Key) {}
+    /// A key pressed while focused, with the modifiers held. Default:
+    /// [`on_key_press`](Self::on_key_press), which most controls
+    /// implement; a text field overrides this one for Shift to select
+    /// and Cmd / Ctrl+A to select everything.
+    fn on_key(&mut self, key: Key, _mods: KeyMods) {
+        self.on_key_press(key);
+    }
+    /// Cmd / Ctrl+C (`cut` false) or +X (`cut` true) while focused: the
+    /// text to put on the clipboard, if there is a selection (a cut also
+    /// removes it). Default: nothing.
+    fn copy_selection(&mut self, _cut: bool) -> Option<String> {
+        None
+    }
+    /// Once a frame while the control shows, before input is routed:
+    /// `dt` seconds passed. For small motions (a switch's knob sliding,
+    /// a caret blinking); read `base().theme.reduce_motion` to skip them.
+    fn animate(&mut self, _dt: f32) {}
     /// A typed character (from `Input::chars_typed`, control characters
     /// removed) while focused.
     fn on_text_input(&mut self, _ch: char) {}
+    /// Text the player pasted (`Input::pasted`, ADR-093) while focused.
+    /// By default each character but control ones is typed.
+    fn on_paste(&mut self, text: &str) {
+        for ch in text.chars().filter(|ch| !ch.is_control()) {
+            self.on_text_input(ch);
+        }
+    }
     /// `true` for text entry: Space types a space instead of activating
     /// the control (Enter still activates).
     fn captures_text(&self) -> bool {
@@ -282,6 +400,32 @@ pub trait Control: Node {
     fn on_activate(&mut self) {}
     fn on_focus(&mut self) {}
     fn on_blur(&mut self) {}
+}
+
+/// The modifier keys held with a key press. `command` is Cmd on macOS
+/// or Ctrl elsewhere (either counts on every platform).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KeyMods {
+    pub shift: bool,
+    pub command: bool,
+    pub alt: bool,
+}
+
+impl KeyMods {
+    /// The modifiers `input` holds down.
+    pub fn of(input: &ember_input::Input) -> Self {
+        let down = |keys: &[Key]| keys.iter().any(|&k| input.is_key_down(k));
+        Self {
+            shift: down(&[Key::LeftShift, Key::RightShift]),
+            command: down(&[
+                Key::LeftSuper,
+                Key::RightSuper,
+                Key::LeftControl,
+                Key::RightControl,
+            ]),
+            alt: down(&[Key::LeftAlt, Key::RightAlt]),
+        }
+    }
 }
 
 /// Builder helpers available on every control:
@@ -325,6 +469,27 @@ pub trait ControlExt: Control + Sized {
         self.base_mut().blocks_pointer = true;
         self
     }
+
+    /// Keep the keyboard focus inside this control's subtree while it
+    /// shows ([`ControlBase::traps_focus`]): a modal dialog.
+    fn trapping_focus(mut self) -> Self {
+        self.base_mut().traps_focus = true;
+        self
+    }
+
+    /// Show `text` near the pointer once it rests on the control
+    /// ([`ControlBase::tooltip`]).
+    fn with_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.base_mut().tooltip = text.into();
+        self
+    }
+
+    /// Show the `icon` pointer over the control instead of its own
+    /// ([`ControlBase::cursor`]).
+    fn with_cursor(mut self, icon: CursorIcon) -> Self {
+        self.base_mut().cursor = Some(icon);
+        self
+    }
 }
 
 impl<T: Control + Sized> ControlExt for T {}
@@ -337,7 +502,8 @@ pub fn draw_control_node<C: Control>(control: &C, ctx: &mut DrawContext<'_>) {
     let base = control.base();
     let theme = Arc::clone(&base.theme);
     {
-        let mut ui = UiDrawContext::new(ctx, &theme, base.focused, base.hovered);
+        let mut ui = UiDrawContext::new(ctx, &theme, base.focused, base.hovered)
+            .with_focus_visible(base.focus_visible);
         control.draw_control(&mut ui);
     }
     // Pushed on the raw server: `UiDrawContext` pops its own clips on drop.
@@ -355,6 +521,7 @@ pub fn draw_control_after_children<C: Control>(control: &C, ctx: &mut DrawContex
     }
     let base = control.base();
     let theme = Arc::clone(&base.theme);
-    let mut ui = UiDrawContext::new(ctx, &theme, base.focused, base.hovered);
+    let mut ui = UiDrawContext::new(ctx, &theme, base.focused, base.hovered)
+        .with_focus_visible(base.focus_visible);
     control.draw_overlay(&mut ui);
 }

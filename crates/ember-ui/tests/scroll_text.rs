@@ -27,10 +27,13 @@ fn scroll_list(ui: &mut Ui) -> (NodeId, Vec<NodeId>) {
     (sc, rows)
 }
 
+/// The wheel moved `y` screen points over `at` (sent in this platform's
+/// own wheel units).
 fn wheel(ui: &mut Ui, at: Vec2, y: f32) {
+    let unit = ember_input::wheel_points(Vec2::new(0.0, 1.0)).y;
     ui.frame(Input {
         mouse_pos: at,
-        mouse_wheel: Vec2::new(0.0, y),
+        mouse_wheel: Vec2::new(0.0, y / unit),
         ..Input::default()
     });
 }
@@ -63,20 +66,87 @@ fn wheel_over_the_container_scrolls_its_children_next_layout() {
     let mut ui = Ui::new();
     let (sc, rows) = scroll_list(&mut ui);
     ui.frame(Input::default());
-    wheel(&mut ui, Vec2::new(50.0, 50.0), -2.0);
+    wheel(&mut ui, Vec2::new(50.0, 50.0), -80.0);
     assert_eq!(ui.get::<ScrollContainer>(sc).scroll(), 80.0);
     ui.frame(Input::default());
     assert_eq!(ui.get::<Swatch>(rows[0]).rect().y, -80.0);
     assert_eq!(ui.get::<Swatch>(rows[2]).rect().y, 0.0);
 
-    wheel(&mut ui, Vec2::new(500.0, 400.0), -2.0);
+    wheel(&mut ui, Vec2::new(500.0, 400.0), -80.0);
     assert_eq!(
         ui.get::<ScrollContainer>(sc).scroll(),
         80.0,
         "the wheel elsewhere does nothing"
     );
-    wheel(&mut ui, Vec2::new(50.0, 50.0), -100.0);
+    wheel(&mut ui, Vec2::new(50.0, 50.0), -4000.0);
     assert_eq!(ui.get::<ScrollContainer>(sc).scroll(), 300.0, "clamped");
+}
+
+/// A 200×100 sideways scroll area holding one 500 px wide row.
+fn wide_row(ui: &mut Ui) -> (NodeId, NodeId) {
+    let sc = ui.add(
+        ScrollContainer::new()
+            .horizontal()
+            .with_min_size(Vec2::new(200.0, 100.0)),
+    );
+    let row = ui.tree.insert(Swatch::new(
+        ControlBase::new().with_min_size(Vec2::new(500.0, 40.0)),
+    ));
+    ui.tree.attach(row, sc).unwrap();
+    (sc, row)
+}
+
+#[test]
+fn a_sideways_swipe_and_shift_with_the_wheel_scroll_a_wide_row() {
+    let mut ui = Ui::new();
+    let (sc, row) = wide_row(&mut ui);
+    ui.frame(Input::default());
+    ui.frame(Input::default());
+    assert_eq!(ui.get::<ScrollContainer>(sc).content_width(), 500.0);
+    assert_eq!(ui.get::<Swatch>(row).rect().w, 500.0);
+    let unit = ember_input::wheel_points(Vec2::ONE);
+    // A trackpad's swipe to the left: what is to the right shows.
+    ui.frame(Input {
+        mouse_pos: Vec2::new(50.0, 20.0),
+        mouse_wheel: Vec2::new(-60.0 / unit.x, 0.0),
+        ..Input::default()
+    });
+    assert_eq!(ui.get::<ScrollContainer>(sc).scroll_x(), 60.0);
+    ui.frame(Input::default());
+    assert_eq!(ui.get::<Swatch>(row).rect().x, -60.0);
+    // Shift turns the wheel sideways.
+    ui.frame(Input {
+        mouse_pos: Vec2::new(50.0, 20.0),
+        mouse_wheel: Vec2::new(0.0, -40.0 / unit.y),
+        keys_down: vec![Key::LeftShift],
+        ..Input::default()
+    });
+    let s = ui.get::<ScrollContainer>(sc);
+    assert_eq!((s.scroll_x(), s.scroll()), (100.0, 0.0));
+}
+
+#[test]
+fn the_horizontal_thumb_drags_through_the_root() {
+    let mut ui = Ui::new();
+    let (sc, _) = wide_row(&mut ui);
+    ui.frame(Input::default());
+    ui.frame(Input::default());
+    let thumb = ui.get::<ScrollContainer>(sc).thumb_x().expect("wider");
+    let at = Vec2::new(thumb.x + 5.0, thumb.y + 5.0);
+    ui.frame(Input {
+        mouse_pos: at,
+        mouse_left_pressed: true,
+        mouse_left_down: true,
+        ..Input::default()
+    });
+    ui.frame(Input {
+        mouse_pos: at + Vec2::new(1000.0, 0.0),
+        mouse_left_down: true,
+        ..Input::default()
+    });
+    let s = ui.get::<ScrollContainer>(sc);
+    assert_eq!(s.scroll_x(), s.max_scroll_x());
+    assert_eq!(s.max_scroll_x(), 300.0);
 }
 
 #[test]
@@ -107,11 +177,13 @@ fn children_draw_inside_the_clip_and_the_scrollbar_after_it() {
         .filter(|c| matches!(c, RecordedCall::DrawRect { .. }))
         .count();
     assert_eq!(rects_between, 10, "every swatch draws inside the clip");
-    let thumb = Rect::new(192.0, 0.0, 8.0, 25.0);
+    // A pill in the 10-wide grab area, 2 in from the thumb's ends (its
+    // width follows the pointer).
+    let pill = |r: &Rect| r.x >= 190.0 && r.x + r.w <= 200.0 && r.y == 2.0 && r.h == 21.0;
     assert!(
         calls[pop..]
             .iter()
-            .any(|c| matches!(c, RecordedCall::DrawRect { rect, .. } if *rect == thumb)),
+            .any(|c| matches!(c, RecordedCall::DrawRectRounded { rect, .. } if pill(rect))),
         "scrollbar thumb drawn after the clip closes"
     );
     assert_eq!(
@@ -197,6 +269,24 @@ fn focused_text_input_takes_typing_space_and_editing_keys() {
             text: "hi y".into()
         }]
     );
+}
+
+#[test]
+fn a_focused_text_input_takes_a_paste_and_others_do_not() {
+    let mut ui = Ui::new();
+    let field = ui.add(TextInput::new());
+    let other = ui.add(TextInput::new());
+    ui.keys(&[Key::Tab]);
+    assert_eq!(ui.focused(), Some(field));
+    // Cmd+V: the V key is pressed too, but types nothing.
+    ui.frame(Input {
+        pasted: Some("SAVE-1234\n".into()),
+        keys_pressed: vec![Key::V],
+        ..Input::default()
+    });
+    assert_eq!(ui.get::<TextInput>(field).text(), "SAVE-1234");
+    assert_eq!(ui.get::<TextInput>(other).text(), "");
+    assert_eq!(ui.text_changes.lock().unwrap().len(), 1);
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! Input action map (ADR-052): RON format, edges, axes, swipes.
 
 use ember_input::{
-    ActionMap, ActionMapError, ActionResolver, GamepadButton, Input, Key, MouseButton, Swipe,
-    TouchPhase, TouchPoint,
+    ActionMap, ActionMapError, ActionResolver, GamepadAxis, GamepadButton, Input, Key, MouseButton,
+    Swipe, TouchPhase, TouchPoint,
 };
 use glam::Vec2;
 
@@ -278,4 +278,119 @@ fn swipe_direction_is_the_dominant_axis() {
         Swipe::Right,
         "tie: horizontal"
     );
+}
+
+// --- Sticks and triggers (ADR-095) ---
+
+fn stick_map() -> ActionMap {
+    ActionMap::from_ron(
+        r#"(
+    dead_zone: 0.2,
+    actions: [
+        (name: "left", keys: [A], axes: [LeftStickLeft]),
+        (name: "right", keys: [D], axes: [LeftStickRight]),
+        (name: "up", axes: [LeftStickUp]),
+        (name: "down", axes: [LeftStickDown]),
+        (name: "fire", gamepad: [RightTrigger], axes: [RightTrigger]),
+    ],
+)"#,
+    )
+    .unwrap()
+}
+
+fn with_stick(x: f32, y: f32) -> Input {
+    Input {
+        gamepad_left_stick: Vec2::new(x, y),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_stick_inside_the_dead_zone_does_nothing() {
+    let mut r = ActionResolver::new(stick_map());
+    let mut input = with_stick(-0.15, 0.1);
+    r.resolve(&mut input);
+    assert_eq!(input.action_axis("left", "right"), 0.0);
+    assert!(!input.action("left"));
+    assert!(input.actions.strength.is_empty());
+}
+
+#[test]
+fn past_the_dead_zone_a_stick_grows_from_zero_and_is_down_from_halfway() {
+    let mut r = ActionResolver::new(stick_map());
+    // 0.4 is a quarter of the way from the dead zone (0.2) to the edge.
+    let mut input = with_stick(-0.4, 0.0);
+    r.resolve(&mut input);
+    assert!((input.action_strength("left") - 0.25).abs() < 1e-6);
+    assert!((input.action_axis("left", "right") + 0.25).abs() < 1e-6);
+    assert!(!input.action("left"));
+    let mut input = with_stick(-0.6, 0.0);
+    r.resolve(&mut input);
+    assert!(input.action_pressed("left"));
+    let mut input = with_stick(-1.0, 0.0);
+    r.resolve(&mut input);
+    assert_eq!(input.action_strength("left"), 1.0);
+    assert!(input.action("left") && !input.action_pressed("left"));
+    let mut input = with_stick(0.0, 0.0);
+    r.resolve(&mut input);
+    assert!(input.action_released("left"));
+}
+
+#[test]
+fn a_half_pushed_stick_moves_at_half_speed_but_keys_still_make_a_unit_diagonal() {
+    let mut r = ActionResolver::new(stick_map());
+    let mut input = with_stick(0.6, 0.0);
+    r.resolve(&mut input);
+    let v = input.action_vector("left", "right", "up", "down");
+    assert!((v.x - 0.5).abs() < 1e-6 && v.y == 0.0, "{v}");
+    // Up is -y, like the screen.
+    let mut input = with_stick(0.0, -1.0);
+    r.resolve(&mut input);
+    assert_eq!(
+        input.action_vector("left", "right", "up", "down"),
+        Vec2::new(0.0, -1.0)
+    );
+    let mut input = with_stick(1.0, 1.0);
+    r.resolve(&mut input);
+    assert!((input.action_vector("left", "right", "up", "down").length() - 1.0).abs() < 1e-6);
+    // A key wins over a stick pushed the other way only by being full.
+    let mut input = Input {
+        keys_down: vec![Key::D],
+        gamepad_left_stick: Vec2::new(-1.0, 0.0),
+        ..Default::default()
+    };
+    r.resolve(&mut input);
+    assert_eq!(input.action_axis("left", "right"), 0.0);
+}
+
+#[test]
+fn a_trigger_is_an_axis_and_a_button() {
+    let mut r = ActionResolver::new(stick_map());
+    let mut input = Input {
+        gamepad_right_trigger: 0.6,
+        ..Default::default()
+    };
+    r.resolve(&mut input);
+    assert!((input.action_strength("fire") - 0.5).abs() < 1e-6);
+    let mut input = Input {
+        gamepad_right_trigger: 1.0,
+        gamepad_down: vec![GamepadButton::RightTrigger],
+        ..Default::default()
+    };
+    r.resolve(&mut input);
+    assert_eq!(input.action_strength("fire"), 1.0);
+}
+
+#[test]
+fn sticks_and_the_dead_zone_write_back_only_when_set() {
+    let map = ActionMap::new().with_axis("left", GamepadAxis::LeftStickLeft);
+    let text = map.to_ron();
+    assert!(
+        text.contains("LeftStickLeft") && !text.contains("dead_zone"),
+        "{text}"
+    );
+    let mut map = map;
+    map.dead_zone = 0.3;
+    assert!(map.to_ron().contains("dead_zone: 0.3"));
+    assert_eq!(ActionMap::from_ron(&map.to_ron()).unwrap(), map);
 }

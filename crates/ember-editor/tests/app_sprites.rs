@@ -345,7 +345,7 @@ fn many_clips_scroll_and_menus_open_over_the_sheet() {
         .find(|&&b| e.tree.get_as::<Button>(b).unwrap().text == "Output")
         .unwrap();
     click(&mut e, output);
-    assert!(app(&e).show_output, "the Output item took the click");
+    assert!(app(&e).output_shown(), "the Output item took the click");
     // ...and drawn over it: later children of the UI root draw on top.
     let ui_root = app(&e).panels().unwrap().ui_root;
     let order = e.tree.children(ui_root);

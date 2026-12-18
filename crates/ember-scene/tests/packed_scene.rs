@@ -202,6 +202,63 @@ fn instance_cycle_is_rejected_and_leaves_tree_empty() {
 }
 
 #[test]
+fn a_copied_scene_inside_its_original_names_the_shared_uid() {
+    // `copy.escene` was copied from `piece.escene` outside the editor,
+    // so it kept the uid; the original then got the copy placed in it.
+    let level = r#"(format: 1, uid: "uid://level_00001", nodes: [
+        (name: "Level", class: "Block"), (name: "Piece", instance: "piece.escene", parent: "."),
+    ])"#;
+    let piece = r#"(format: 1, uid: "uid://piece_00001", nodes: [
+        (name: "Piece", class: "Block"), (name: "Copy", instance: "copy.escene", parent: "."),
+    ])"#;
+    let copy = r#"(format: 1, uid: "uid://piece_00001", nodes: [(name: "Copy", class: "Block")])"#;
+    let server = scene_dir(
+        "shared_uid",
+        &[
+            ("level.escene", level),
+            ("piece.escene", piece),
+            ("copy.escene", copy),
+        ],
+    );
+    let mut tree = NodeTree::new();
+    let err = server
+        .scene("level.escene")
+        .unwrap()
+        .get()
+        .instantiate_with(&classes(), &server, &mut tree)
+        .unwrap_err();
+    assert_eq!(
+        err,
+        SceneError::SharedUid {
+            uid: "uid://piece_00001".into(),
+            first: "piece.escene".into(),
+            second: "copy.escene".into(),
+        }
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("copy.escene") && text.contains("new one"),
+        "{text}"
+    );
+    assert_eq!(tree.len(), 0);
+
+    // From the editor's placement the outer scene has no file name: the
+    // cycle error then says it may be a copy, and names the file.
+    let mut other = NodeTree::new();
+    let err = PackedScene::from_ron(copy)
+        .unwrap()
+        .instantiate_instance("piece.escene", &classes(), &server, &mut other)
+        .unwrap_err();
+    let SceneError::InstanceCycle(text) = &err else {
+        panic!("{err}");
+    };
+    assert!(
+        text.contains("(piece.escene)") && text.contains("copy"),
+        "{text}"
+    );
+}
+
+#[test]
 fn instance_without_asset_server_or_with_both_fields_fails() {
     let s = r#"(format: 1, uid: "u", nodes: [
         (name: "A", class: "Block"), (name: "B", instance: "x.escene", parent: "."),

@@ -2,12 +2,14 @@
 
 use crate::value;
 use ember_assets::AssetServer;
+use ember_core::math::Rect;
 use ember_core::{ClassDB, Variant};
 use ember_scene::{
-    BUILTIN_CLASSES, ClassDbNodes, NodeGroup, NodeId, NodeOrigins, NodeTree, PackedScene,
-    PropertyHint, SceneConnection, SceneError, ScriptRef, Servers, TileMap, TileSet,
-    attach_resources,
+    BUILTIN_CLASSES, ClassDbNodes, DrawContext, NodeGroup, NodeId, NodeOrigins, NodeTree,
+    PackedScene, ProcessMode, PropertyHint, SceneConnection, SceneError, ScriptRef, Servers,
+    TileMap, TileSet, attach_resources,
 };
+use ember_servers::{BoundsRecorder, RenderingServer};
 use glam::Vec2;
 use std::collections::HashMap;
 use std::fmt;
@@ -174,6 +176,12 @@ pub enum Command {
         before: Vec<String>,
         after: Vec<String>,
     },
+    /// A node's process mode (`Disabled`: the tree's pause toggle).
+    SetProcessMode {
+        node: NodeId,
+        before: ProcessMode,
+        after: ProcessMode,
+    },
     /// A scene connection added at `index` of the document's list (E4).
     Connect {
         index: usize,
@@ -278,6 +286,14 @@ impl Command {
                     tree.add_to_group(*node, g);
                 }
             }
+            Self::SetProcessMode {
+                node,
+                before,
+                after,
+            } => {
+                tree.get(*node).ok_or(EditorError::UnknownNode)?;
+                tree.set_process_mode(*node, if forward { *after } else { *before });
+            }
             Self::Connect { index, connection } | Self::Disconnect { index, connection } => {
                 let add = matches!(self, Self::Connect { .. }) == forward;
                 if add {
@@ -315,7 +331,7 @@ fn fresh_script(s: ScriptRef) -> ScriptRef {
 /// Properties that name a file a node loads in `ready` (ADR-069): an
 /// edit to one runs the node's `ready` again at the next
 /// [`Document::ready`].
-const RELOAD_KEYS: &[&str] = &["texture", "font", "stream"];
+const RELOAD_KEYS: &[&str] = &["texture", "font", "stream", "material"];
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
@@ -357,6 +373,10 @@ pub struct Document {
     /// A drag in progress (E3): each property's value before it,
     /// recorded as one command by [`Self::end_gesture`].
     gesture: Vec<(NodeId, &'static str, Variant)>,
+    /// What each node drew in the last frame, in its own space, for
+    /// nodes that give no bounds and no `size` (a HUD's text): what the
+    /// editor outlines and picks for them. See [`Self::record_drawn`].
+    drawn: std::sync::Mutex<HashMap<NodeId, Rect>>,
 }
 
 /// A copied node (E3): an instance by its path and what its root holds
@@ -370,6 +390,7 @@ pub enum Clip {
         values: Vec<(&'static str, Variant)>,
         script: Option<ScriptRef>,
         groups: Vec<String>,
+        process_mode: ProcessMode,
     },
     Tree(PackedScene),
 }
@@ -448,6 +469,7 @@ impl Document {
             stroke: None,
             final_newline: false,
             gesture: Vec::new(),
+            drawn: Default::default(),
         };
         doc.attach_resources();
         Ok(doc)
@@ -482,9 +504,16 @@ impl Document {
         let mut doc = Self::from_scene_with(&scene, classes, assets)?;
         doc.path = Some(path.to_path_buf());
         doc.final_newline = std::fs::read(path).is_ok_and(|b| b.ends_with(b"\n"));
+        // A read-only open (`--print`, `check`) records no new uid here either.
+        let read_only = doc.assets.as_ref().is_some_and(AssetServer::is_read_only);
         doc.project_assets = match project_root(path) {
             Some(root) => {
-                Some(AssetServer::new(&root).map_err(|e| EditorError::Io(e.to_string()))?)
+                let assets = AssetServer::new(&root).map_err(|e| EditorError::Io(e.to_string()))?;
+                Some(if read_only {
+                    assets.read_only()
+                } else {
+                    assets
+                })
             }
             None => None,
         };
@@ -502,6 +531,39 @@ impl Document {
     /// project folder's, else [`Self::assets`].
     pub fn resource_assets(&self) -> Option<&AssetServer> {
         self.project_assets.as_ref().or(self.assets.as_ref())
+    }
+
+    /// What the edit view's nodes reported since the last call: a
+    /// material that names no shader, a shader that does not compile
+    /// (v0.4 L2). The edit view runs no script, so nothing else.
+    pub fn take_errors(&mut self) -> Vec<String> {
+        self.tree.take_script_errors()
+    }
+
+    /// Read again the shader files changed on disk (saved in the script
+    /// view), so the edit view draws the new ones: `(path, error)` for
+    /// each that does not compile, the one before it going on.
+    pub fn reload_shaders(&mut self, rendering: &mut dyn RenderingServer) -> Vec<(String, String)> {
+        let Some(assets) = self.project_assets.as_ref().or(self.assets.as_ref()) else {
+            return Vec::new();
+        };
+        let failed = assets
+            .reload_changed(Some(rendering), None)
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".eshader"))
+            .filter_map(|(path, r)| r.err().map(|e| (path, e.to_string())))
+            .collect();
+        // A node whose shader failed to load tries again in `ready`.
+        let shaded: Vec<NodeId> = self
+            .tree
+            .iter()
+            .filter(|(_, n)| n.material().is_some_and(|m| m.name.ends_with(".eshader")))
+            .map(|(id, _)| id)
+            .collect();
+        for id in shaded {
+            self.tree.request_ready(id);
+        }
+        failed
     }
 
     /// Give tile maps and animated sprites the tile sets and frames
@@ -606,6 +668,13 @@ impl Document {
         self.saved_at != Some(self.cursor)
     }
 
+    /// How many undo steps the document is from its saved state, when
+    /// it can tell (`None` once the saved state was undone past and
+    /// overwritten).
+    pub fn changes_since_save(&self) -> Option<usize> {
+        self.saved_at.map(|s| self.cursor.abs_diff(s))
+    }
+
     /// The node classes `add_node` can build, in Add Node order: the
     /// [groups](Self::addable_groups) one after the other.
     pub fn addable_classes(&self) -> Vec<&'static str> {
@@ -700,6 +769,45 @@ impl Document {
         }
         self.history.push(cmd);
         self.cursor += 1;
+    }
+
+    /// Where the undo stack stands, for [`Self::group_since`] and
+    /// [`Self::rollback_to`] (one `editor.*` call, ADR-091).
+    /// Closes any open stroke or gesture first.
+    pub fn history_mark(&mut self) -> usize {
+        self.end_stroke();
+        self.end_gesture();
+        self.cursor
+    }
+
+    /// Make the commands done since `mark` one undo step.
+    pub fn group_since(&mut self, mark: usize) {
+        self.end_stroke();
+        self.end_gesture();
+        if self.cursor <= mark + 1 || mark > self.history.len() {
+            return;
+        }
+        let steps: Vec<Command> = self.history.drain(mark..self.cursor).collect();
+        self.history.insert(mark, Command::Batch(steps));
+        self.cursor = mark + 1;
+        if self.saved_at.is_some_and(|s| s > mark) {
+            self.saved_at = None;
+        }
+    }
+
+    /// Undo the commands done since `mark` and forget them, as if they
+    /// had never run (a call that failed half way).
+    pub fn rollback_to(&mut self, mark: usize) -> Result<(), EditorError> {
+        self.end_stroke();
+        self.end_gesture();
+        while self.cursor > mark {
+            self.undo()?;
+        }
+        self.history.truncate(self.cursor);
+        if self.saved_at.is_some_and(|s| s > self.cursor) {
+            self.saved_at = None;
+        }
+        Ok(())
     }
 
     /// Undo the last command; `false` if there is none.
@@ -977,6 +1085,23 @@ impl Document {
         })
     }
 
+    /// Set `id`'s process mode (`Disabled` pauses it and what is under
+    /// it, in the game too). One undo step; nothing when it already has
+    /// that mode.
+    pub fn set_process_mode(&mut self, id: NodeId, mode: ProcessMode) -> Result<(), EditorError> {
+        self.live(id)?;
+        self.unlocked(id)?;
+        let before = self.tree.process_mode(id);
+        if before == mode {
+            return Ok(());
+        }
+        self.apply(Command::SetProcessMode {
+            node: id,
+            before,
+            after: mode,
+        })
+    }
+
     /// The scene's connections, in file order.
     pub fn connections(&self) -> &[SceneConnection] {
         &self.connections
@@ -1154,6 +1279,7 @@ impl Document {
                     values,
                     script: self.tree.script(id).cloned().map(fresh_script),
                     groups: self.tree.groups_of(id).to_vec(),
+                    process_mode: self.tree.process_mode(id),
                 });
             } else {
                 let scene = self.base.resave_with(
@@ -1247,6 +1373,7 @@ impl Document {
                 values,
                 script,
                 groups,
+                process_mode,
             } => {
                 let assets = self.assets.as_ref().ok_or(EditorError::NoAssets)?;
                 let t =
@@ -1264,6 +1391,7 @@ impl Document {
                 for group in groups {
                     self.tree.add_to_group(t.root, group);
                 }
+                self.tree.set_process_mode(t.root, *process_mode);
                 self.origins.extend(t.origins);
                 Ok((t.root, Some(path.clone())))
             }
@@ -1506,6 +1634,11 @@ impl Document {
             .map_or(PropertyHint::None, |n| n.property_hint(key))
     }
 
+    /// What `key` does, for the inspector's tooltip (`""`: not known).
+    pub fn property_doc(&self, id: NodeId, key: &str) -> &'static str {
+        self.tree.get(id).map_or("", |n| n.property_doc(key))
+    }
+
     /// Set one component of a `Vec2` (0–1) or `Color` (0–3) from
     /// `text`; other kinds parse the whole value. One `SetProperty`.
     pub fn set_property_component(
@@ -1586,16 +1719,68 @@ impl Document {
         )?)
     }
 
+    /// Draw each visible node that gives no bounds and no `size` on a
+    /// [`BoundsRecorder`] (text measured by `fonts`, the real renderer)
+    /// and keep what it covered, for [`Self::drawn_bounds`]. The editor
+    /// calls it every frame, before it draws the scene.
+    pub fn record_drawn(&self, fonts: &dyn RenderingServer) {
+        let mut drawn = HashMap::new();
+        for id in self.tree.descendants(self.root).chain([self.root]) {
+            let Some(node) = self.tree.get(id) else {
+                continue;
+            };
+            let sized = node
+                .get_property("size")
+                .is_some_and(|v| v.as_vec2().is_some());
+            if !node.visible() || sized || node.local_bounds().is_some() {
+                continue;
+            }
+            let mut recorder = BoundsRecorder::new(fonts);
+            node.draw(&mut DrawContext::new(&mut recorder));
+            if let Some(bounds) = recorder.bounds() {
+                drawn.insert(id, bounds);
+            }
+        }
+        *self
+            .drawn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = drawn;
+    }
+
+    /// What `id` drew in the last recorded frame, in its own space;
+    /// `None` for a node that gives its bounds or `size`, or drew
+    /// nothing.
+    pub fn drawn_bounds(&self, id: NodeId) -> Option<Rect> {
+        self.drawn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&id)
+            .copied()
+    }
+
     /// Write to the file it was opened from.
     pub fn save(&mut self) -> Result<(), EditorError> {
         let path = self.path.clone().ok_or(EditorError::NoPath)?;
         self.save_as(path)
     }
 
-    /// Write to `path` and make it the document's file.
+    /// Write to `path` and make it the document's file. Written to
+    /// another file than its own, the scene is a copy and gets a new uid
+    /// there (two files with one uid cannot be placed in each other).
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<(), EditorError> {
         self.end_stroke();
         let path = path.as_ref();
+        if self
+            .path
+            .as_deref()
+            .is_some_and(|own| !same_file(own, path))
+        {
+            let rel = project_root(path)
+                .and_then(|root| path.strip_prefix(&root).ok().map(Path::to_path_buf))
+                .unwrap_or_else(|| path.file_name().map(PathBuf::from).unwrap_or_default());
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            self.base.set_uid(crate::files::scene_uid(&rel));
+        }
         let mut text = self.to_scene()?.to_ron();
         if self.final_newline && !text.ends_with('\n') {
             text.push('\n');
@@ -1774,6 +1959,16 @@ impl Document {
     pub fn classes(&self) -> &ClassDB {
         &self.classes
     }
+}
+
+/// `a` and `b` name one file: the same path, or, when both exist, the
+/// same file once resolved (`./a.escene` and `a.escene`).
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(x), Ok(y)) if x == y
+        )
 }
 
 /// The folder holding `game.eproject` at or above `scene`'s folder: the

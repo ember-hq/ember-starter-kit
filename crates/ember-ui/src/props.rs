@@ -17,6 +17,89 @@ use glam::Vec2;
 /// The properties every built-in control has, after its own.
 pub const BASE: &[&str] = &["anchors", "offset", "min_size", "expand", "visible"];
 
+/// What property `key` of the built-in control `class` does, for the
+/// inspector's tooltip and `ember-editor classes` (`""`: unknown).
+pub fn property_doc(class: &str, key: &str) -> &'static str {
+    let own = match (class, key) {
+        ("Label", "text") => "The line of text it shows.",
+        ("Button", "text") => "The words on the button.",
+        ("TextInput", "text") => "The text in the field.",
+        ("TextEdit", "text") => "The text in the box, lines and all.",
+        (_, "size") => "How tall the letters are, in pixels. Empty: the theme's size.",
+        ("Label", "color") => "The text's colour. Empty: the theme's.",
+        ("Label", "align") => "Where the text sits in the label's box.",
+        ("Button", "align") => "Where the text sits on the button.",
+        ("Button", "style") => {
+            "Its look: normal is filled and bordered; flat shows only when hovered (menus, lists); \
+             accent is the main action; tab is a tab in a strip."
+        }
+        ("Button", "disabled") => "On: the button is greyed out and cannot be clicked.",
+        ("Button", "selected") => "On: it shows as the current one (a list row, a tab, a tool).",
+        ("Button", "hint") => "Dim text at the right edge: a shortcut, a detail.",
+        ("Button", "tint") => "The colour of an accent button. Empty: the theme's accent.",
+        ("OptionButton", "options") => "The choices its list shows, in order.",
+        ("OptionButton", "selected") => {
+            "The choice it shows, counted from 0. -1: none. Picking another emits option_picked."
+        }
+        ("OptionButton", "disabled") => "On: it is greyed out and does not open.",
+        ("TextInput", "placeholder") => "Shown dimmed while the field is empty.",
+        ("TextInput", "max_len") => "The most characters it takes. Empty: no limit.",
+        ("Image", "texture") => "The picture it shows: an image file from the project.",
+        ("Image", "mode") => {
+            "How it fits its box: fill stretches it; aspect_fit fits it whole, keeping its shape; \
+             aspect_fill covers the box and crops what is over."
+        }
+        ("Image", "tint") => "Tints the picture: white keeps its colours, and its alpha fades it.",
+        ("Image", "region_position") => {
+            "The top-left of the part of the picture to show, in pixels."
+        }
+        ("Image", "region_size") => {
+            "How much of the picture to show, in pixels. (0, 0) shows all of it."
+        }
+        ("ProgressBar", "value") => "How full the bar is, between min and max.",
+        ("ProgressBar", "min") => "The value of an empty bar.",
+        ("ProgressBar", "max") => "The value of a full bar.",
+        ("ProgressBar", "fill") => "The colour of the full part. Empty: the theme's accent.",
+        ("ProgressBar", "background") => "The colour of the empty part. Empty: the theme's.",
+        ("ProgressBar", "direction") => "Which way the bar fills.",
+        ("ProgressBar", "show_percent") => "On: the percentage is written on the bar.",
+        ("Panel", "background") => "The panel's colour. Empty: the theme's.",
+        ("Panel", "border_width") => "The border's width in pixels. 0: no border.",
+        ("Panel", "border_color") => "The border's colour. Empty: the theme's.",
+        ("Panel", "transparent") => "On: it draws nothing, only holds and places its children.",
+        ("Panel", "clip") => {
+            "On: its own size only, and its children are cut at its edges (a row that slides open)."
+        }
+        (_, "padding") => {
+            "Room kept inside its edges: one number for all sides, or left, top, right, bottom."
+        }
+        (_, "spacing") => "The room between two children, in pixels.",
+        ("Stretch", "mode") => {
+            "How children fit: fill gives each one the whole box; fit keeps each child's own size, centred."
+        }
+        ("UiRoot", "theme") => "The look of every control under it: dark or light.",
+        ("UiRoot", "keyboard") => {
+            "On: keys move focus and press buttons. Off: only the pointer works, so a game's \
+             keys reach the game."
+        }
+        _ => "",
+    };
+    if !own.is_empty() {
+        return own;
+    }
+    match key {
+        "anchors" => {
+            "Where it sits in its parent: a preset (top_left, center, full_rect…) or \
+             four fractions left, top, right, bottom. Ignored inside a box."
+        }
+        "offset" => "Moves it from where its anchors put it, in pixels.",
+        "min_size" => "The smallest width and height it may take, in pixels.",
+        "expand" => "In a VBox or HBox: it takes a share of the room left over.",
+        "visible" => "Off hides it and its children; they take no input.",
+        _ => "",
+    }
+}
+
 const ANCHORS: &[(&str, Anchors)] = &[
     ("top_left", Anchors::TOP_LEFT),
     ("top_right", Anchors::TOP_RIGHT),

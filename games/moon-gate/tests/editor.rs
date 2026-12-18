@@ -390,11 +390,13 @@ mod play {
     }
 
     #[test]
-    fn the_game_escape_stops_play_and_the_editor_keeps_running() {
-        let (mut e, _) = editor("play-escape", 1);
+    fn f5_stops_play_and_the_editor_keeps_running() {
+        // F5 again stops (Escape no longer does since Ember 0.4: it
+        // cancels a drag or closes a menu).
+        let (mut e, _) = editor("play-stop", 1);
         press(&mut e, Key::F5);
         assert!(app(&e).is_playing());
-        assert!(press(&mut e, Key::Escape));
+        assert!(press(&mut e, Key::F5));
         assert!(!app(&e).is_playing());
         assert!(press(&mut e, Key::F5), "plays again");
         assert!(app(&e).is_playing());

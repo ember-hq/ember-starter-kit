@@ -9,6 +9,68 @@
 //! - [`run_headless`] drives a whole game lifecycle from a list of frame
 //!   times, with no window. Used by tests and tools.
 
+/// What a game asks of its window (ADR-093). The runner carries it out
+/// after the frame (`MainLoop::take_requests`); a headless run drops it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformRequest {
+    /// Go fullscreen (`true`) or back to a window.
+    Fullscreen(bool),
+    /// Put this text on the system clipboard.
+    CopyText(String),
+    /// Save `text` as a file named `name`: in the Downloads folder
+    /// natively, as a download on the web. Where it went comes back as
+    /// `Input::exported`.
+    SaveFile { name: String, text: String },
+    /// Open the browser's file picker (`accept`: e.g. `".txt"`). Does
+    /// nothing natively, where files come in by drag and drop.
+    PickFile { accept: Option<String> },
+    /// Show this shape of mouse pointer over the window until the next
+    /// such request. Nothing asks for one unless a node does (the editor
+    /// over its handles and splitters), so a game keeps the system's
+    /// arrow.
+    Cursor(CursorIcon),
+    /// Draw at most this many frames a second until the next such
+    /// request; `None` goes back to as many as the display shows. The
+    /// editor asks for fewer while nothing moves, to spare the battery.
+    /// Natively only: a browser paces its page itself.
+    FrameCap(Option<u32>),
+    /// Make the window as large as the screen's usable area (below the
+    /// menu bar, beside the Dock): not fullscreen. On macOS; elsewhere
+    /// the window keeps its size, as miniquad cannot read the screen's.
+    Maximize,
+}
+
+/// The shape of the mouse pointer ([`PlatformRequest::Cursor`]): the
+/// shapes every desktop and browser has. The names follow CSS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CursorIcon {
+    /// The system's arrow.
+    #[default]
+    Default,
+    /// A hand: something to click.
+    Pointer,
+    /// An I-beam: text to select or type in.
+    Text,
+    /// A cross, for aiming at a point.
+    Crosshair,
+    /// Four arrows: something to drag anywhere.
+    Move,
+    /// Something that cannot be done here.
+    NotAllowed,
+    /// Left–right arrows: resize or move sideways.
+    ResizeEw,
+    /// Up–down arrows: resize or move up and down.
+    ResizeNs,
+    /// Arrows along the rising diagonal (top-right to bottom-left).
+    ResizeNesw,
+    /// Arrows along the falling diagonal (top-left to bottom-right).
+    ResizeNwse,
+    /// Busy.
+    Wait,
+    /// A question mark.
+    Help,
+}
+
 /// Fixed physics tick, in seconds.
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 
@@ -49,6 +111,12 @@ pub trait MainLoop {
     /// Like [`take_errors`](Self::take_errors), for mistakes that stop
     /// nothing (a script's export hidden by a property of its node).
     fn take_warnings(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// What the game asked of its window since the last call, in order
+    /// (ADR-093). The runner calls it after each frame.
+    fn take_requests(&mut self) -> Vec<PlatformRequest> {
         Vec::new()
     }
 }

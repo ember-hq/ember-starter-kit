@@ -81,6 +81,10 @@ pub fn parse_like(current: &Variant, text: &str) -> Result<Variant, &'static str
             Some([x, y]) => Ok(Variant::Vec2(Vec2::new(*x, *y))),
             _ => Err("x, y"),
         },
+        // `#RRGGBB` or `#RRGGBBAA`, as the inspector's colour field shows.
+        Variant::Color(_) if t.starts_with('#') => crate::app::style::parse_hex(t)
+            .map(Variant::Color)
+            .map_err(|_| "#RRGGBB or r, g, b[, a]"),
         Variant::Color(_) => match floats(t).as_deref() {
             Some([r, g, b]) => Ok(Variant::Color(Color::new(*r, *g, *b, 1.0))),
             Some([r, g, b, a]) => Ok(Variant::Color(Color::new(*r, *g, *b, *a))),

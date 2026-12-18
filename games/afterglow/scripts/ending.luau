@@ -110,9 +110,8 @@ function process(self, dt)
     self.text.Line2.text = ""
   elseif t >= first + n * LINE_EVERY then
     self.text.Line1.text = ""
-    local minutes = math.floor(game.play_time / 60)
     self.text.Made.text = "every afterglow you made: " .. num.format(game.glows_made)
-    self.text.Time.text = string.format("relit in %d:%02d", minutes // 60, minutes % 60)
+    self.text.Time.text = "relit in " .. num.duration(game.play_time)
     self.text.Embers.text = num.format(game.lifetime) .. " embers in all.  thank you for playing."
     self.text.Back.text = "SPACE  back to the hearth"
     if input.pressed("ok") or input.pressed("use") then

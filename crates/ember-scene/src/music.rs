@@ -139,7 +139,7 @@ impl<B: MusicBackend> MusicPlayer<B> {
         self.elapsed = 0.0;
         let track = self.tracks[self.current];
         if !self.backend.play(self.current, &track) {
-            eprintln!("[music] track {} unavailable: {}", self.current, track.path);
+            ember_core::log_warn!("[music] track {} unavailable: {}", self.current, track.path);
             self.playing = false;
         }
     }

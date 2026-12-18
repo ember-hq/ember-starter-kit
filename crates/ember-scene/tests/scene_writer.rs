@@ -170,6 +170,7 @@ fn scene_writer_validates_like_the_loader() {
         z: 0.0,
         groups: Vec::new(),
         script: None,
+        process_mode: None,
     };
     let mut w = SceneWriter::new("uid://w");
     w.write_node(record("Root", None));

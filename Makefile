@@ -13,7 +13,7 @@ ENGINE_FLAGS := $(addprefix -p ,$(ENGINE))
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-wasi start editor afterglow edit-afterglow script-api build run run-release example ui-demo edit \
         test test-engine test-crate test-game check fmt fmt-check layers macroquad gates ci \
-        doc web web-serve player player-web player-serve clean
+        doc web web-serve player player-web player-serve clean demo demo-record game-check export-players
 
 ## —— Help ———————————————————————————————————————————————————————————————
 help: ## Show this help
@@ -56,6 +56,25 @@ start: ## The editor's start screen: New Game…, Open Game…
 editor: ## Open the demo project in the editor
 	@[ -d target/editor/demo ] || { mkdir -p target/editor && cp -R crates/ember-player/demo target/editor/demo; }
 	$(CARGO) run -p ember-editor -- target/editor/demo
+
+# The editor's demos: the Grand Tour from the start screen by default.
+# The short one: make demo DEMO=demos/first-scene.luau DEMO_GAME=crates/ember-player/demo
+DEMO      ?= demos/tour.luau
+DEMO_GAME ?=
+demo: ## Watch the editor make a game by itself (Space pauses, Esc stops): make demo [DEMO=demos/….luau] [DEMO_GAME=<folder>] [ARGS="--speed 1.5"]
+	@$(CARGO) run -q --release -p ember-editor -- demo $(DEMO) $(DEMO_GAME) $(ARGS)
+
+demo-record: ## The same, saved to target/demo: an mp4 with ffmpeg on the PATH, else PNG frames
+	@$(CARGO) run -q --release -p ember-editor -- demo $(DEMO) $(DEMO_GAME) --record target/demo $(ARGS)
+
+game-check: ## Find what is wrong in a game's files: make game-check PROJECT=games/afterglow
+	@$(CARGO) run -q -p ember-editor -- check $(PROJECT)
+
+export-players: ## Build the release editor with both players beside it, for File > Export (docs/guides/)
+	$(CARGO) build --release -p ember-editor -p ember-player
+	scripts/build-web.sh ember-player --crate-dir crates/ember-player --out target/release/web-player
+	@echo ""
+	@echo "Players ready. Start this editor to export: target/release/ember-editor"
 
 afterglow: ## Play Afterglow (F1: dev panel; B in the hearth: the bench)
 	$(CARGO) run --release -p ember-player -- games/afterglow

@@ -42,7 +42,7 @@ use crate::node::{NodeHandle, Own, arg_to_lua, located};
 use crate::{Script, ScriptError, ScriptVm};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, AudioClip, Handle};
 use ember_core::{ClassDB, Variant};
-use ember_scene::{Callback, Node, NodeContext, NodeId, ScriptArg, ScriptHost};
+use ember_scene::{Callback, ConsoleReply, Node, NodeContext, NodeId, ScriptArg, ScriptHost};
 use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value, VmState};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -122,12 +122,18 @@ pub(crate) struct Shared {
     pub requiring: RefCell<Vec<String>>,
     /// The node methods, looked up by node handles' `__index`.
     pub methods: RefCell<Option<Table>>,
+    /// The methods looked up last (`late.rs`).
+    pub late: RefCell<Option<Table>>,
     /// Live instances, by id.
     pub instances: RefCell<HashMap<u64, Instance>>,
     /// The (file, export) pairs already warned about.
     warned: RefCell<HashSet<(String, String)>>,
     /// Where `print` writes; stdout when `None`.
     pub print: RefCell<Option<PrintSink>>,
+    /// While a console line runs, what it prints (D2).
+    pub capture: RefCell<Option<Vec<String>>>,
+    /// The console's own environment, made on its first line.
+    console_env: RefCell<Option<Table>>,
     /// Where `storage` saves (memory until `LuaHost::with_storage`).
     pub saves: Rc<RefCell<crate::storage::Saves>>,
     /// How long one entry into Lua may run (`LuaHost::with_time_limit`).
@@ -251,6 +257,9 @@ fn read_signals(script: &Script) -> Result<Vec<String>, String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptInfo {
     pub exports: BTreeMap<String, Variant>,
+    /// What each export does, from the comments in `export = { … }`
+    /// ([`export_docs`](crate::export_docs)), by name.
+    pub docs: BTreeMap<String, String>,
     pub signals: Vec<String>,
     pub functions: Vec<String>,
 }
@@ -279,9 +288,12 @@ impl LuaHost {
             module_texts: RefCell::new(HashMap::new()),
             requiring: RefCell::new(Vec::new()),
             methods: RefCell::new(None),
+            late: RefCell::new(None),
             instances: RefCell::new(HashMap::new()),
             warned: RefCell::default(),
             print: RefCell::new(None),
+            capture: RefCell::new(None),
+            console_env: RefCell::new(None),
             saves: Rc::default(),
             limit: Cell::new(None),
             deadline: Rc::default(),
@@ -289,6 +301,8 @@ impl LuaHost {
         crate::api::register(&shared.vm.borrow(), &shared)?;
         let methods = crate::node::methods(&shared)?;
         *shared.methods.borrow_mut() = Some(methods);
+        let late = crate::late::table(&shared)?;
+        *shared.late.borrow_mut() = Some(late);
         shared.vm.borrow_mut().seal()?;
         Ok(Self {
             shared,
@@ -354,6 +368,23 @@ impl LuaHost {
         self
     }
 
+    /// Builder: start `math.random` from `seed`, so two runs draw the
+    /// same numbers (`ember-editor play`, D5). Without it Luau seeds
+    /// from the clock and the VM's address.
+    pub fn with_random_seed(self, seed: u32) -> Self {
+        let seeded = self
+            .shared
+            .lua
+            .globals()
+            .get::<mlua::Table>("math")
+            .and_then(|math| math.get::<mlua::Function>("randomseed"))
+            .and_then(|randomseed| randomseed.call::<()>(seed));
+        if let Err(e) = seeded {
+            ember_core::log_warn!("⚠️  math.randomseed: {e}");
+        }
+        self
+    }
+
     /// Builder: the classes `tree.spawn` builds scenes with (the loop's
     /// `ClassDB`). Without them, `tree.spawn` is an error.
     pub fn with_classes(self, classes: Arc<ClassDB>) -> Self {
@@ -369,6 +400,7 @@ impl LuaHost {
         let loaded = self.shared.file(path)?;
         Ok(ScriptInfo {
             exports: loaded.exports.clone(),
+            docs: crate::export_docs(&loaded.text),
             signals: loaded.signals.clone(),
             functions: loaded.script.functions(),
         })
@@ -420,6 +452,15 @@ impl LuaHost {
         if let Some(methods) = self.shared.methods.borrow().as_ref() {
             for (key, _) in methods.pairs::<String, Value>().flatten() {
                 out.push((Scope::Node, key));
+            }
+        }
+        let late = self.shared.late.borrow();
+        for (class, name) in crate::late::all() {
+            let made = late
+                .as_ref()
+                .is_some_and(|t| matches!(t.raw_get::<Value>(name), Ok(Value::Function(_))));
+            if made {
+                out.push((class.map_or(Scope::Node, Scope::Class), name.to_string()));
             }
         }
         out.sort_by(|a, b| a.1.cmp(&b.1));
@@ -527,6 +568,19 @@ impl LuaHost {
         node: &mut dyn Node,
         ctx: &mut NodeContext,
     ) -> mlua::Result<Value> {
+        let result = self.with_frame(instance, node, ctx, || function.call::<MultiValue>(args));
+        Ok(result?.into_iter().next().unwrap_or(Value::Nil))
+    }
+
+    /// Run `f`, one entry into Lua under the time limit, with the frame
+    /// set for `instance` on `node`.
+    fn with_frame<R>(
+        &self,
+        instance: u64,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+        f: impl FnOnce() -> R,
+    ) -> R {
         let frame = Frame {
             instance,
             id: ctx.current_id(),
@@ -534,9 +588,9 @@ impl LuaHost {
             ctx: (ctx as *mut NodeContext<'_>).cast::<NodeContext<'static>>(),
         };
         let previous = self.shared.frame.replace(Some(frame));
-        let result = self.shared.timed(|| function.call::<MultiValue>(args));
+        let result = self.shared.timed(f);
         self.shared.frame.set(previous);
-        Ok(result?.into_iter().next().unwrap_or(Value::Nil))
+        result
     }
 
     /// Warn about `instance`'s exports that have the name of a property
@@ -610,6 +664,8 @@ impl Drop for LuaHost {
         s.files.borrow_mut().clear();
         s.modules.borrow_mut().clear();
         s.methods.borrow_mut().take();
+        s.late.borrow_mut().take();
+        s.console_env.borrow_mut().take();
         let _ = s.lua.sandbox(false);
         let globals = s.lua.globals();
         for name in crate::api::GLOBALS {
@@ -649,7 +705,9 @@ impl ScriptHost for LuaHost {
             .keys()
             .filter(|k| !loaded.exports.contains_key(*k))
         {
-            eprintln!("⚠️  {path}: the scene sets `{key}`, which the script does not export");
+            ember_core::log_warn!(
+                "⚠️  {path}: the scene sets `{key}`, which the script does not export"
+            );
         }
         let instance = self.next.get();
         self.next.set(instance + 1);
@@ -738,12 +796,99 @@ impl ScriptHost for LuaHost {
             .unwrap_or_default()
     }
 
+    fn set_export(&self, instance: u64, key: &str, value: &Variant) -> Result<Variant, String> {
+        let instances = self.shared.instances.borrow();
+        let i = instances
+            .get(&instance)
+            .ok_or_else(|| "the node's script is not running".to_string())?;
+        let default = i
+            .loaded
+            .exports
+            .get(key)
+            .ok_or_else(|| format!("the script does not export `{key}`"))?;
+        let lua = &self.shared.lua;
+        let given = to_lua(lua, value).map_err(|e| e.to_string())?;
+        let value = from_lua_like(&given, default).map_err(|e| format!("`{key}`: {e}"))?;
+        let stored = to_lua(lua, &value).map_err(|e| e.to_string())?;
+        i.fields.raw_set(key, stored).map_err(|e| e.to_string())?;
+        Ok(value)
+    }
+
     fn free(&self, instance: u64) {
         self.shared.instances.borrow_mut().remove(&instance);
     }
 
     fn reload_changed(&self) -> Vec<Reloaded> {
         LuaHost::reload_changed(self)
+    }
+
+    fn console(&self, source: &str, node: &mut dyn Node, ctx: &mut NodeContext) -> ConsoleReply {
+        let lua = &self.shared.lua;
+        let env = match self.console_env() {
+            Ok(env) => env,
+            Err(e) => return ConsoleReply::failed(ScriptError::from(e).message),
+        };
+        let chunk = match crate::console::compile(lua, source, &env) {
+            Ok(f) => f,
+            Err(e) => return ConsoleReply::failed(ScriptError::from(e).message),
+        };
+        let root = lua.create_userdata(NodeHandle::new(&self.shared, ctx.current_id()));
+        if let Ok(root) = root {
+            let _ = env.raw_set("root", root);
+        }
+        *self.shared.capture.borrow_mut() = Some(Vec::new());
+        let shared = &self.shared;
+        let shown = self.with_frame(0, node, ctx, || {
+            let values = chunk.call::<MultiValue>(())?;
+            let describe = |ud: &AnyUserData| crate::console::describe_node(shared, ud);
+            Ok::<_, mlua::Error>(crate::console::show_all(&values, &describe))
+        });
+        let printed = self.shared.capture.borrow_mut().take().unwrap_or_default();
+        match shown {
+            Ok(value) => ConsoleReply {
+                printed,
+                value,
+                error: None,
+            },
+            Err(e) => ConsoleReply {
+                printed,
+                value: None,
+                error: Some(ScriptError::from(e).message),
+            },
+        }
+    }
+
+    fn console_complete(
+        &self,
+        before: &str,
+        node: &mut dyn Node,
+        ctx: &mut NodeContext,
+    ) -> ember_scene::Completion {
+        let Ok(env) = self.console_env() else {
+            return ember_scene::Completion::default();
+        };
+        let lua = &self.shared.lua;
+        if let Ok(root) = lua.create_userdata(NodeHandle::new(&self.shared, ctx.current_id())) {
+            let _ = env.raw_set("root", root);
+        }
+        let reach = crate::console::GameReach {
+            shared: &self.shared,
+        };
+        self.with_frame(0, node, ctx, || {
+            crate::complete::complete(&env, before, &[], &|_| None, &reach)
+        })
+    }
+}
+
+impl LuaHost {
+    /// The console's environment, made at its first use (D2).
+    fn console_env(&self) -> mlua::Result<mlua::Table> {
+        if let Some(env) = self.shared.console_env.borrow().clone() {
+            return Ok(env);
+        }
+        let env = crate::console::game_environment(&self.shared.lua, &self.shared)?;
+        *self.shared.console_env.borrow_mut() = Some(env.clone());
+        Ok(env)
     }
 }
 

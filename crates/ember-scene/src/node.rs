@@ -35,6 +35,47 @@ pub enum PropertyHint {
     Enum(&'static [&'static str]),
 }
 
+/// What a property that many nodes share does (`position`, `z`,
+/// `material`…), for a node that does not say it itself; `""` for any
+/// other key.
+pub fn common_property_doc(key: &str) -> &'static str {
+    match key {
+        "position" => "Where the node is, in pixels from its parent's origin.",
+        "rotation" => "How far the node is turned, in radians. Positive turns clockwise.",
+        "scale" => "How big the node is drawn on each axis: 1 is its own size, -1 flips it.",
+        "z" => {
+            "Draw order: higher draws on top. It adds to the parent's z; \
+             nodes with the same z draw in tree order."
+        }
+        "visible" => "Off hides the node and its children. They still run.",
+        "material" => {
+            "The shader it is drawn through: a built-in (outline, flash, dissolve, \
+             water, crt) or a project .eshader file. Empty: none."
+        }
+        "material_params" => {
+            "The values the scene gives the shader's parameters. The others keep \
+             the shader's defaults."
+        }
+        "blend" => {
+            "How it mixes with what is under it: Alpha lays it over, Add makes it \
+             glow, Multiply darkens."
+        }
+        "collision_layer" => {
+            "The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, \
+             and they add up. Others find it there."
+        }
+        "collision_mask" => {
+            "The layers it looks at, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, \
+             and they add up. It meets what is there."
+        }
+        "casts_shadow" => {
+            "On: it stops the light of a Light2D whose shadows are on, and leaves a \
+             shadow behind it."
+        }
+        _ => "",
+    }
+}
+
 pub trait NodeName {
     /// The instance's name, used by `NodeTree::find` and `.escene`
     /// serialization.
@@ -65,6 +106,15 @@ pub trait NodeName {
     /// How an editor should offer `key` (`#[export(enum)]`, ADR-049).
     fn property_hint(&self, _key: &str) -> PropertyHint {
         PropertyHint::None
+    }
+
+    /// What `key` does, in a sentence or two for the person editing the
+    /// scene: the inspector's tooltip and `ember-editor classes` show it.
+    /// `#[derive(Node)]` takes the first paragraph of the field's `///`
+    /// comment. The default, and a field without a comment, use
+    /// [`common_property_doc`]; `""` when nothing is known.
+    fn property_doc(&self, key: &str) -> &'static str {
+        common_property_doc(key)
     }
 
     /// The node's place relative to its parent (ADR-064); `None` for a
@@ -112,12 +162,67 @@ pub trait Node: Object + NodeName {
         false
     }
 
+    /// `true` for UI: controls and `UiRoot` (ember-ui says so). The
+    /// profiler counts their `process` and `draw` as UI (v0.4 D3).
+    fn is_ui(&self) -> bool {
+        false
+    }
+
     /// `Some(layer)` for a node that starts a screen-space layer
     /// ([`CanvasLayer`](crate::CanvasLayer), v0.3 U4): its subtree draws
     /// on that layer, in screen space, without its ancestors'
     /// transforms. Layers sort before `z`; the world is layer 0.
     fn canvas_layer(&self) -> Option<i32> {
         None
+    }
+
+    /// How `draw` is laid over what is there (v0.4 L1).
+    fn blend(&self) -> ember_servers::BlendMode {
+        ember_servers::BlendMode::Alpha
+    }
+
+    /// The node's material (v0.4 L2): the shader it is drawn through,
+    /// and how. `None`: a node that takes none.
+    fn material(&self) -> Option<crate::material::MaterialRef<'_>> {
+        None
+    }
+
+    /// Its `material_params`, to set one by name (Luau's
+    /// `set_material_param`). `None` for a node without a material.
+    fn material_params_mut(&mut self) -> Option<&mut crate::material::MaterialParams> {
+        None
+    }
+
+    /// `Some(colour)` for a node that darkens everything drawn before it
+    /// ([`Darkness2D`](crate::Darkness2D), v0.4 L3).
+    fn darkness(&self) -> Option<ember_core::Color> {
+        None
+    }
+
+    /// The light this node casts in that dark, in world space; `space`
+    /// maps the node's own to it ([`Light2D`](crate::Light2D)).
+    fn light(&self, _space: glam::Affine2) -> Option<ember_servers::Light> {
+        None
+    }
+
+    /// `true` for a node that stops the light of a `Light2D` whose
+    /// `shadows` are on (v0.4 L3, ADR-101): a `TileMap`'s colliding
+    /// tiles, a `Shape2D` or a `CollisionShape2D` with `casts_shadow`,
+    /// an `Occluder2D` (ADR-105).
+    fn casts_shadow(&self) -> bool {
+        false
+    }
+
+    /// The outlines (or edges) it stops `light` with, in world
+    /// space, that may reach into its [`bounds`](ember_servers::Light::bounds);
+    /// `space` maps the node's own to the world. Only asked of a node
+    /// that [`casts_shadow`](Self::casts_shadow).
+    fn occluders(
+        &self,
+        _space: glam::Affine2,
+        _light: &ember_servers::Light,
+        _out: &mut ember_servers::Outlines,
+    ) {
     }
 
     /// `false` hides this node and its whole subtree from `draw`;

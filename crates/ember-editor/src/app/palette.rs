@@ -7,7 +7,7 @@
 //! `CommandRequested(Tool | Tile | TerrainBrush)`; the painting itself
 //! is done by `EditorApp` on the preview.
 
-use super::style::{self, CHROME_BG, ROW_H, SEPARATOR};
+use super::style::{self, ROW_H, space};
 use super::{
     CommandRequested, EditorCommand, EditorLayout, add, is_shown, node_mut, pin_panel, set_visible,
 };
@@ -20,7 +20,7 @@ use ember_ui::prelude::*;
 use glam::Vec2;
 
 /// Height of the palette strip: the tools row and three rows of tiles.
-pub const PALETTE_H: f32 = 12.0 + 4.0 * ROW_H + 3.0 * 4.0;
+pub const PALETTE_H: f32 = 2.0 * space::SM + 4.0 * ROW_H + 3.0 * space::ROW_GAP;
 /// Tile rows shown before the list scrolls.
 const TILE_ROWS: f32 = 3.0;
 const NO_SET: &str = "No tile set: name an .etileset in `tile_set`";
@@ -104,19 +104,19 @@ impl Palette {
             tree,
             ui_root,
             Panel::new()
-                .with_background(CHROME_BG)
-                .with_border(1.0, Some(SEPARATOR))
-                .with_padding(Margins::new(8.0, 6.0, 8.0, 6.0)),
+                .with_background(style::palette().chrome)
+                .with_border(1.0, Some(style::palette().line))
+                .with_padding(space::xy(space::PANEL_PAD, space::SM)),
         );
         // The column fills the strip, so the tile rows get its width.
         let column = add(
             tree,
             panel,
             VBox::new()
-                .with_spacing(4.0)
+                .with_spacing(space::ROW_GAP)
                 .with_anchors(Anchors::FULL_RECT),
         );
-        let bar = add(tree, column, HBox::new().with_spacing(2.0));
+        let bar = add(tree, column, HBox::new().with_spacing(space::XXS));
         add(
             tree,
             bar,
@@ -139,7 +139,7 @@ impl Palette {
                 .flat()
                 .with_min_size(Vec2::new(0.0, ROW_H)),
         );
-        let tiles_row = add(tree, column, HBox::new().with_spacing(2.0));
+        let tiles_row = add(tree, column, HBox::new().with_spacing(space::XXS));
         add(
             tree,
             tiles_row,
@@ -149,10 +149,13 @@ impl Palette {
             tree,
             tiles_row,
             ScrollContainer::new()
-                .with_min_size(Vec2::new(0.0, TILE_ROWS * ROW_H + (TILE_ROWS - 1.0) * 4.0))
+                .with_min_size(Vec2::new(
+                    0.0,
+                    TILE_ROWS * ROW_H + (TILE_ROWS - 1.0) * space::ROW_GAP,
+                ))
                 .expanding(),
         );
-        let list = add(tree, scroll, VBox::new().with_spacing(4.0));
+        let list = add(tree, scroll, VBox::new().with_spacing(space::ROW_GAP));
         let note = add(
             tree,
             tiles_row,
@@ -227,10 +230,10 @@ impl Palette {
             if let Some(set) = doc.tile_map(map).and_then(|m| m.tile_set()) {
                 let named = set.tiles.len() <= NAMED_UP_TO;
                 // The room right of the caption, inside the padding.
-                let room = width - 16.0 - CAPTION_W - 2.0 - 12.0;
+                let room = width - 2.0 * space::PANEL_PAD - CAPTION_W - space::XXS - space::MD;
                 let mut row: Option<NodeId> = None;
                 let mut used = 0.0;
-                let gap = if named { 6.0 } else { 2.0 };
+                let gap = if named { space::SM } else { space::XXS };
                 for t in &set.tiles {
                     let text = if named {
                         tile_text(t.symbol, &t.name)
@@ -254,7 +257,7 @@ impl Palette {
                     let parent = if named {
                         let entry = ctx.spawn_child(
                             target,
-                            HBox::new().with_padding(Margins::new(0.0, 6.0, 0.0, 6.0)),
+                            HBox::new().with_padding(Margins::new(0.0, space::SM, 0.0, space::SM)),
                         );
                         ctx.spawn_child(
                             entry,

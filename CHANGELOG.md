@@ -5,6 +5,76 @@ Notable changes to Ember, newest first. Versions follow
 may change the API. The numbers in brackets are the
 [design decisions](docs/decisions.md) behind each change.
 
+## [0.4.0] — 2026-12-18
+
+Games can now glow, be lit and use shaders, play with a gamepad, go
+fullscreen and keep safer saves. The editor has a new look, a console
+into the running game, a profiler, a shell, and a Luau API that drives it
+with no window. Nothing a 0.3 game uses has changed.
+
+**Start here:** `make start` opens the editor, and its start screen offers
+two demos under "Watch a demo": the editor plays itself, with a pointer
+and captions. "Make a Game from Nothing" (about eight minutes) goes from
+an empty folder to a lit firefly over a rippling pond. `make demo` plays
+it too. See [docs/guides/demos.md](docs/guides/demos.md).
+
+### Looks
+
+- **Lights and shadows**: `Darkness2D` darkens a room and `Light2D` lights
+  it, with soft-edged shadows from bodies, tiles and `Occluder2D`
+  (ADR-090, ADR-101, ADR-105).
+- **Shaders**: `material` on sprites, shapes, labels, particles and tile
+  maps, and a `ScreenEffect` for the whole screen. Five built in
+  (outline, flash, dissolve, water, crt), or your own `.eshader` file,
+  whose parameters show in the inspector and can be tweened (ADR-097).
+- **Blend modes, sharp pixels** and windows of another shape, with a
+  backdrop around the game (ADR-090).
+
+### Playing
+
+- **A press is never lost** between two physics steps, nor seen twice
+  (ADR-088).
+- **Gamepads**, natively and in the browser, with sticks and triggers as
+  analog actions (ADR-095).
+- **Fullscreen, the clipboard, and text files** in and out, natively and
+  on the web (ADR-093).
+- **The save kit**: sealed saves with a checksum, rolling backups,
+  versions with migration steps, and a save code to copy (ADR-094).
+- **Pause one node** with the `disabled` process mode (ADR-109), and more
+  for scripts: names, parents, children, timers and animations (ADR-089).
+
+### Editor
+
+- **A new look**: one top bar, docks you can resize and hide, icons, a
+  scene zoom you set, a search dialog for Add Node, rebuilt Project and
+  Editor Settings with "Put back the defaults", and Play in the editor or
+  in its own window.
+- **A console** into the running game, in Luau (ADR-098, ADR-106).
+- **A profiler** that names the slowest script in a frame (ADR-099).
+- **A live inspector** and a pick mode for the running game (ADR-102).
+- **A shell**: your own terminal in the editor (ADR-096).
+- **Tooltips** that say what each property does (ADR-108).
+- **Demos**: a short Luau script plays the editor on its real UI.
+
+### The editor without a mouse
+
+- **An `editor` table in Luau** edits scenes, one undo step per call, and
+  `ember-editor run`, `check`, `classes`, `render`, `play` and `export`
+  work with no window, for scripts and CI (ADR-091, ADR-100).
+- **An editor bridge for MCP clients**, off by default, on this machine
+  only, with a token shown on screen (ADR-103).
+- **Saved scenes are smaller**: a node the editor adds keeps only what
+  differs from its class (ADR-092).
+
+### Exports
+
+- **Guides** for desktop and web exports, itch.io included:
+  [export-desktop.md](docs/guides/export-desktop.md) and
+  [export-web.md](docs/guides/export-web.md). `make export-players`
+  builds the players an export needs.
+- **What a game prints** reaches the browser's console, and a web game
+  loads with a clean console (ADR-104).
+
 ## [0.3.0] — 2026-12-15
 
 A whole game can now be made in the editor, with no Rust: a project

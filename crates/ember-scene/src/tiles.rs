@@ -8,12 +8,13 @@
 //! when there is no texture (procedural art, tests).
 
 use crate::library::FilterWire;
+use crate::material::{MaterialParams, MaterialRef, MaterialSlot, Shading};
 use crate::{DrawContext, Node, NodeContext, NodeName, PropertyHint, SceneError};
 use ember_assets::{Asset, AssetError, AssetLoadContext, AssetServer, Handle, Texture};
 use ember_core::math::{Rect, Transform2D};
 use ember_core::{Color, Object, Variant, VariantValue};
-use ember_servers::{RenderingServer, TextureFilter, TextureId};
-use glam::Vec2;
+use ember_servers::{Light, Outlines, RenderingServer, TextureFilter, TextureId};
+use glam::{Affine2, Vec2};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::sync::Arc;
@@ -37,6 +38,11 @@ pub struct Tile {
     /// (ADR-070). On by default; turn it off for decoration (grass,
     /// background).
     pub collides: bool,
+    /// Whether it stops the light of a `Light2D` with `shadows` when it
+    /// collides (v0.4 L3b, ADR-105). On by default; turn it off for a
+    /// tile that stops bodies but lets light through (a low fence,
+    /// glass). A tile that does not collide never casts.
+    pub casts_shadow: bool,
 }
 
 impl Tile {
@@ -48,6 +54,7 @@ impl Tile {
             atlas: None,
             color,
             collides: true,
+            casts_shadow: true,
         }
     }
 
@@ -59,7 +66,13 @@ impl Tile {
             atlas: Some((col, row)),
             color: Color::WHITE,
             collides: true,
+            casts_shadow: true,
         }
+    }
+
+    /// True if it stops light: it collides and `casts_shadow` (ADR-105).
+    pub fn casts(&self) -> bool {
+        self.collides && self.casts_shadow
     }
 }
 
@@ -155,6 +168,27 @@ fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
 
+/// The fields a tile takes in a `.etileset` file, in the order written.
+pub const TILE_FIELDS: &[&str] = &[
+    "symbol",
+    "name",
+    "atlas",
+    "color",
+    "collides",
+    "casts_shadow",
+];
+
+/// The fields of a `.etileset` file itself.
+pub const TILE_SET_FIELDS: &[&str] = &[
+    "texture",
+    "filter",
+    "tile_size",
+    "spacing",
+    "margin",
+    "autotile",
+    "tiles",
+];
+
 #[derive(Serialize, Deserialize)]
 struct TileWire {
     symbol: char,
@@ -166,6 +200,8 @@ struct TileWire {
     color: (f32, f32, f32, f32),
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     collides: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    casts_shadow: bool,
 }
 
 fn yes() -> bool {
@@ -321,6 +357,7 @@ impl TileSet {
                     atlas: t.atlas,
                     color: Color::new(t.color.0, t.color.1, t.color.2, t.color.3),
                     collides: t.collides,
+                    casts_shadow: t.casts_shadow,
                 })
                 .collect(),
             texture_id: None,
@@ -349,6 +386,7 @@ impl TileSet {
                     atlas: t.atlas,
                     color: (t.color.r, t.color.g, t.color.b, t.color.a),
                     collides: t.collides,
+                    casts_shadow: t.casts_shadow,
                 })
                 .collect(),
         };
@@ -417,15 +455,25 @@ pub struct TileMap {
     /// The layers its colliding tiles sit on (ADR-070); `0`, the
     /// default, gives it no collision.
     pub collision_layer: u32,
+    /// Whether its colliding tiles stop the light of a `Light2D` whose
+    /// `shadows` are on (v0.4 L3, ADR-101): on by default, so walls cast
+    /// shadows once a light asks. A map without a `collision_layer` has
+    /// no colliding tiles, and casts none.
+    pub casts_shadow: bool,
     /// Asset path of the tile set, saved with the scene; the loaded set
     /// is given with [`Self::set_tile_set`].
     pub tile_set_path: String,
+    /// The shader it is drawn through (v0.4 L2, see [`crate::material`]).
+    pub material: String,
+    /// The values its parameters take, by name.
+    pub material_params: MaterialParams,
     tile_set: Option<Arc<TileSet>>,
     /// Keeps the atlas loaded in `ready` cached.
     texture_handle: Option<Handle<Texture>>,
     width: usize,
     height: usize,
     cells: Vec<char>,
+    material_slot: MaterialSlot,
 }
 
 impl Default for TileMap {
@@ -438,12 +486,16 @@ impl Default for TileMap {
             visible: true,
             modulate: Color::WHITE,
             collision_layer: 0,
+            casts_shadow: true,
             tile_set_path: String::new(),
+            material: String::new(),
+            material_params: MaterialParams::default(),
             tile_set: None,
             texture_handle: None,
             width: 0,
             height: 0,
             cells: Vec::new(),
+            material_slot: MaterialSlot::default(),
         }
     }
 }
@@ -623,6 +675,48 @@ impl TileMap {
             .map(move |(i, c)| (i % w, i / w, *c))
     }
 
+    /// The columns and rows that can show on screen, through the node's
+    /// transform and the camera (v0.4 Q1): all of them when the renderer
+    /// does not know its visible area.
+    fn cells_shown(
+        &self,
+        render: &dyn ember_servers::RenderingServer,
+    ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let to_screen = render.camera().to_affine() * render.transform();
+        match render.visible_area() {
+            Some(area) => self.cells_in(to_screen, area),
+            None => (0..self.width, 0..self.height),
+        }
+    }
+
+    /// The columns and rows whose cells may reach into `area`, where
+    /// `to` maps the map's own space to `area`'s.
+    fn cells_in(
+        &self,
+        to: Affine2,
+        area: Rect,
+    ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let all = (0..self.width, 0..self.height);
+        let size = self.cell_size;
+        if to.matrix2.determinant().abs() < 1e-9 || size.x <= 0.0 || size.y <= 0.0 {
+            return all;
+        }
+        let back = to.inverse();
+        let (mut lo, mut hi) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+        for (x, y) in [(0.0, 0.0), (area.w, 0.0), (0.0, area.h), (area.w, area.h)] {
+            let p = back.transform_point2(Vec2::new(area.x + x, area.y + y)) / size;
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        // A cell of margin: rounding must never drop a tile at the edge.
+        let span = |lo: f32, hi: f32, len: usize| {
+            let from = (lo.floor() - 1.0).max(0.0) as usize;
+            let to = (hi.ceil() + 1.0).max(0.0) as usize;
+            from.min(len)..to.min(len)
+        };
+        (span(lo.x, hi.x, self.width), span(lo.y, hi.y, self.height))
+    }
+
     /// One string per row, trailing empty cells kept (every row is
     /// `width` characters).
     pub fn rows(&self) -> Vec<String> {
@@ -791,6 +885,9 @@ const PROPERTIES: &[&str] = &[
     "rows",
     "modulate",
     "collision_layer",
+    "casts_shadow",
+    "material",
+    "material_params",
     "visible",
     "z",
 ];
@@ -818,6 +915,9 @@ impl NodeName for TileMap {
             "rows" => Variant::Array(self.rows().into_iter().map(Variant::String).collect()),
             "modulate" => Variant::Color(self.modulate),
             "collision_layer" => self.collision_layer.to_variant(),
+            "casts_shadow" => Variant::Bool(self.casts_shadow),
+            "material" => Variant::String(self.material.clone()),
+            "material_params" => self.material_params.to_variant(),
             "visible" => Variant::Bool(self.visible),
             "z" => Variant::Float(f64::from(self.z)),
             _ => return None,
@@ -848,7 +948,13 @@ impl NodeName for TileMap {
                 Some(layer) => self.collision_layer = layer,
                 None => return false,
             },
+            ("casts_shadow", Variant::Bool(b)) => self.casts_shadow = *b,
             ("visible", Variant::Bool(b)) => self.visible = *b,
+            ("material", Variant::String(s)) => self.material = s.clone(),
+            ("material_params", v) => match MaterialParams::from_variant(v) {
+                Some(p) => self.material_params = p,
+                None => return false,
+            },
             ("z", Variant::Float(f)) => self.z = *f as f32,
             ("z", Variant::Int(i)) => self.z = *i as f32,
             _ => return false,
@@ -858,6 +964,24 @@ impl NodeName for TileMap {
 
     fn property_hint(&self, _key: &str) -> PropertyHint {
         PropertyHint::None
+    }
+
+    fn property_doc(&self, key: &str) -> &'static str {
+        match key {
+            "position" => "Where the map's top-left cell is, in pixels from its parent's origin.",
+            "cell_size" => "The width and height of one cell, in pixels.",
+            "tile_set" => {
+                "The tile set file (.etileset): its symbols and the picture they come from."
+            }
+            "rows" => {
+                "The map, one text per row: each symbol is a tile of the set, a space is empty."
+            }
+            "modulate" => "Tints every tile: white keeps their colours, and its alpha fades them.",
+            "collision_layer" => {
+                "The layers its solid tiles are on, as bits (1, 2, 4…). 0: bodies pass through."
+            }
+            _ => crate::common_property_doc(key),
+        }
     }
 
     fn transform(&self) -> Option<&Transform2D> {
@@ -870,6 +994,103 @@ impl NodeName for TileMap {
 }
 
 impl Node for TileMap {
+    fn material(&self) -> Option<MaterialRef<'_>> {
+        Some(MaterialRef {
+            name: &self.material,
+            params: &self.material_params,
+            slot: &self.material_slot,
+            shading: Shading::Layer(self.local_bounds()),
+        })
+    }
+
+    fn material_params_mut(&mut self) -> Option<&mut MaterialParams> {
+        Some(&mut self.material_params)
+    }
+
+    fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
+    }
+
+    fn casts_shadow(&self) -> bool {
+        self.casts_shadow && self.collision_layer != 0 && self.tile_set.is_some()
+    }
+
+    /// The faces of its colliding cells that may reach into the light:
+    /// each edge between a colliding cell and one that is not, merged
+    /// along a row or a column, so a wall is lit evenly on its face and
+    /// light that comes in goes on through it (ADR-101). A cell the light
+    /// stands in counts as open: a lamp set in a wall shines out of it.
+    /// A tile whose `casts_shadow` is off counts as open too (ADR-105).
+    fn occluders(&self, space: Affine2, light: &Light, out: &mut Outlines) {
+        let Some(set) = self.tile_set() else { return };
+        if self.cell_size.x <= 0.0 || self.cell_size.y <= 0.0 {
+            return;
+        }
+        let det = space.matrix2.determinant();
+        if !det.is_finite() || det.abs() < 1e-9 {
+            return;
+        }
+        let lamp = space
+            .inverse()
+            .transform_point2(light.center)
+            .div_euclid(self.cell_size);
+        let solid = |col: i64, row: i64| {
+            if col < 0 || row < 0 || (col as f32, row as f32) == (lamp.x, lamp.y) {
+                return false;
+            }
+            self.cell(col as usize, row as usize)
+                .and_then(|c| set.tile(c))
+                .is_some_and(Tile::casts)
+        };
+        // Solid on the right of a to b, as `Outlines::push_edge` wants;
+        // a mirrored map turns it the other way.
+        let mut edge = |a: Vec2, b: Vec2| {
+            let (a, b) = (
+                space.transform_point2(a * self.cell_size),
+                space.transform_point2(b * self.cell_size),
+            );
+            if det > 0.0 {
+                out.push_edge(a, b)
+            } else {
+                out.push_edge(b, a)
+            }
+        };
+        let (cols, rows) = self.cells_in(space, light.bounds());
+        if cols.is_empty() || rows.is_empty() {
+            return;
+        }
+        let (c0, c1) = (cols.start as i64, cols.end as i64);
+        let (r0, r1) = (rows.start as i64, rows.end as i64);
+        // Horizontal faces, on the line between row `r - 1` and row `r`.
+        face_runs(
+            r0..=r1,
+            c0..c1,
+            |r, c| (solid(c, r - 1), solid(c, r)),
+            |r, from, to, above| {
+                let (a, b) = (
+                    Vec2::new(from as f32, r as f32),
+                    Vec2::new(to as f32, r as f32),
+                );
+                // Solid above: the face looks down, and runs back.
+                if above { edge(b, a) } else { edge(a, b) }
+            },
+        );
+        // Vertical faces, on the line between column `c - 1` and `c`.
+        face_runs(
+            c0..=c1,
+            r0..r1,
+            |c, r| (solid(c - 1, r), solid(c, r)),
+            |c, from, to, left| {
+                let (a, b) = (
+                    Vec2::new(c as f32, from as f32),
+                    Vec2::new(c as f32, to as f32),
+                );
+                // Solid on the left: the face looks right, and runs down.
+                if left { edge(a, b) } else { edge(b, a) }
+            },
+        );
+    }
+
     fn local_bounds(&self) -> Option<Rect> {
         Some(Rect::new(
             0.0,
@@ -890,6 +1111,7 @@ impl Node for TileMap {
     /// Load the set's atlas through the loop's `AssetServer` if it names
     /// one that is not loaded (ADR-069).
     fn ready(&mut self, ctx: &mut NodeContext) {
+        self.material_slot.sync(ctx, &self.name, &self.material);
         let Some(set) = &self.tile_set else { return };
         if set.texture_id.is_some() || set.texture.is_empty() {
             return;
@@ -906,7 +1128,12 @@ impl Node for TileMap {
     /// know, or every cell without a set, draws nothing.
     fn draw(&self, ctx: &mut DrawContext) {
         let Some(set) = self.tile_set() else { return };
-        for (col, row, symbol) in self.used_cells() {
+        let (cols, rows) = self.cells_shown(ctx.render());
+        for (col, row) in rows.flat_map(|row| cols.clone().map(move |col| (col, row))) {
+            let symbol = self.cells[row * self.width + col];
+            if symbol == EMPTY {
+                continue;
+            }
             let Some(tile) = set.tile(symbol) else {
                 continue;
             };
@@ -918,6 +1145,37 @@ impl Node for TileMap {
                         .draw_sprite(tex, dst, Some(set.region(c, r)), color)
                 }
                 _ => ctx.render().draw_rect(dst, color),
+            }
+        }
+    }
+}
+
+/// The faces on each of `lines`, merged into runs along it: where one
+/// side of the line is solid and the other is not (`sides(line, i)`),
+/// and the same side all along. `emit(line, from, to, first)` gets each
+/// run, `first` when the solid side is the line's lower-numbered one.
+fn face_runs(
+    lines: std::ops::RangeInclusive<i64>,
+    along: std::ops::Range<i64>,
+    sides: impl Fn(i64, i64) -> (bool, bool),
+    mut emit: impl FnMut(i64, i64, i64, bool),
+) {
+    for line in lines {
+        let mut run: Option<(i64, bool)> = None;
+        for i in along.start..=along.end {
+            let side = match (i < along.end).then(|| sides(line, i)) {
+                Some((true, false)) => Some(true),
+                Some((false, true)) => Some(false),
+                _ => None,
+            };
+            if let Some((from, first)) = run
+                && side != Some(first)
+            {
+                emit(line, from, i, first);
+                run = None;
+            }
+            if run.is_none() {
+                run = side.map(|first| (i, first));
             }
         }
     }

@@ -18,7 +18,7 @@
 //! assert!(input.action_pressed("move_left"));
 //! ```
 
-use crate::gamepad::GamepadButton;
+use crate::gamepad::{GamepadAxis, GamepadButton};
 use crate::input::Input;
 use crate::key::Key;
 use crate::mouse::MouseButton;
@@ -68,6 +68,10 @@ pub struct Action {
     pub keys: Vec<Key>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gamepad: Vec<GamepadButton>,
+    /// Stick halves and triggers (ADR-095): analog, past the map's
+    /// `dead_zone`; the action is down from halfway.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub axes: Vec<GamepadAxis>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mouse: Vec<MouseButton>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -80,6 +84,14 @@ fn default_swipe_distance() -> f32 {
 
 fn is_default_swipe_distance(v: &f32) -> bool {
     *v == ActionMap::DEFAULT_SWIPE_DISTANCE
+}
+
+fn default_dead_zone() -> f32 {
+    ActionMap::DEFAULT_DEAD_ZONE
+}
+
+fn is_default_dead_zone(v: &f32) -> bool {
+    *v == ActionMap::DEFAULT_DEAD_ZONE
 }
 
 /// Named actions, as loaded from an `input.ron` file.
@@ -97,6 +109,14 @@ pub struct ActionMap {
     /// drag into a swipe.
     #[serde(default, skip_serializing_if = "is_default")]
     pub mouse_swipe: bool,
+    /// How far a stick or trigger must go before it counts, 0 to 1: a
+    /// worn stick rests a little off its middle. Past it, the strength
+    /// grows from 0 to 1 (ADR-095).
+    #[serde(
+        default = "default_dead_zone",
+        skip_serializing_if = "is_default_dead_zone"
+    )]
+    pub dead_zone: f32,
     pub actions: Vec<Action>,
 }
 
@@ -132,11 +152,13 @@ impl std::error::Error for ActionMapError {}
 
 impl ActionMap {
     pub const DEFAULT_SWIPE_DISTANCE: f32 = 32.0;
+    pub const DEFAULT_DEAD_ZONE: f32 = 0.2;
 
     pub fn new() -> Self {
         Self {
             swipe_distance: Self::DEFAULT_SWIPE_DISTANCE,
             mouse_swipe: false,
+            dead_zone: Self::DEFAULT_DEAD_ZONE,
             actions: Vec::new(),
         }
     }
@@ -200,6 +222,11 @@ impl ActionMap {
         self
     }
 
+    pub fn with_axis(mut self, name: &str, axis: GamepadAxis) -> Self {
+        self.action_mut(name).axes.push(axis);
+        self
+    }
+
     pub fn with_mouse(mut self, name: &str, button: MouseButton) -> Self {
         self.action_mut(name).mouse.push(button);
         self
@@ -218,6 +245,9 @@ pub struct ActionState {
     pub pressed: Vec<String>,
     pub down: Vec<String>,
     pub released: Vec<String>,
+    /// How strongly each held action is held, 0 to 1 (see
+    /// [`Input::action_strength`]).
+    pub strength: Vec<(String, f32)>,
     /// The swipe recognised this frame, if any (at most one).
     pub swipe: Option<Swipe>,
 }
@@ -257,8 +287,10 @@ impl ActionResolver {
     /// Fill `input.actions` from `input`'s raw state.
     ///
     /// - An action is **down** while any of its keys, gamepad buttons or
-    ///   mouse buttons is down (or pressed this frame), and on the one
-    ///   frame a bound swipe is recognised.
+    ///   mouse buttons is down (or pressed this frame), on the one frame
+    ///   a bound swipe is recognised, and while a bound stick is pushed
+    ///   halfway past the dead zone. Its **strength** is 1, or how far
+    ///   the stick is past the dead zone.
     /// - **pressed** / **released** are edges of *down* across frames,
     ///   so holding `A` and then pressing `Left` does not press
     ///   `move_left` twice.
@@ -271,8 +303,14 @@ impl ActionResolver {
             swipe,
             ..Default::default()
         };
+        let zone = self.map.dead_zone.clamp(0.0, 0.95);
         for (i, action) in self.map.actions.iter().enumerate() {
-            let down = action
+            let analog = action
+                .axes
+                .iter()
+                .map(|a| ((input.gamepad_axis(*a) - zone) / (1.0 - zone)).clamp(0.0, 1.0))
+                .fold(0.0, f32::max);
+            let digital = action
                 .keys
                 .iter()
                 .any(|k| input.is_key_down(*k) || input.is_key_pressed(*k))
@@ -285,6 +323,11 @@ impl ActionResolver {
                     .iter()
                     .any(|b| input.is_mouse_down(*b) || input.is_mouse_pressed(*b))
                 || swipe.is_some_and(|s| action.swipe.contains(&s));
+            let down = digital || analog >= 0.5;
+            let strength = if digital { 1.0 } else { analog };
+            if strength > 0.0 {
+                state.strength.push((action.name.clone(), strength));
+            }
             let was = self.was_down[i];
             if down {
                 state.down.push(action.name.clone());

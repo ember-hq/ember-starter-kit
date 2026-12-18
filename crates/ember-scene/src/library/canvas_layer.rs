@@ -119,6 +119,20 @@ impl NodeName for CanvasLayer {
         PropertyHint::None
     }
 
+    fn property_doc(&self, key: &str) -> &'static str {
+        match key {
+            "layer" => {
+                "Which layer its children draw on: higher layers draw on top. \
+                 The world is layer 0, a HUD is usually 1, and below 0 is behind the world."
+            }
+            "offset" => "Moves the whole layer, in screen pixels.",
+            "rotation" => "Turns the whole layer, in radians.",
+            "scale" => "Grows or shrinks the whole layer: 1 is its own size.",
+            "visible" => "Off hides the layer and everything on it.",
+            _ => crate::common_property_doc(key),
+        }
+    }
+
     fn transform(&self) -> Option<&Transform2D> {
         Some(&self.transform)
     }

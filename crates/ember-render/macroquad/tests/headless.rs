@@ -31,6 +31,9 @@ fn full_frame_cycle_does_not_panic() {
     r.draw_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Color::RED);
     r.draw_rect_outline(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0, Color::WHITE);
     r.draw_rect_rotated(Rect::new(0.0, 0.0, 10.0, 10.0), 0.5, Color::GREEN);
+    r.draw_rect_rounded(Rect::new(0.0, 0.0, 30.0, 20.0), 6.0, Color::RED);
+    r.draw_rect_rounded_outline(Rect::new(0.0, 0.0, 30.0, 20.0), 6.0, 2.0, Color::WHITE);
+    r.draw_rect_soft(Rect::new(0.0, 0.0, 30.0, 20.0), 6.0, 8.0, Color::BLACK);
     r.draw_circle(Vec2::new(5.0, 5.0), 3.0, Color::BLUE);
     r.draw_circle_outline(Vec2::new(5.0, 5.0), 3.0, 1.0, Color::WHITE);
     r.draw_line(Vec2::ZERO, Vec2::new(10.0, 10.0), 1.0, Color::WHITE);

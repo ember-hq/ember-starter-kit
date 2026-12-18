@@ -1,0 +1,12 @@
+// The title screen's flame (art/title_flame.png), drawn by tools/make_title.py.
+(
+    texture: "art/title_flame.png",
+    filter: Nearest,
+    frame_size: (7.0, 10.0),
+    columns: 4,
+    spacing: 2.0,
+    margin: 1.0,
+    clips: [
+        (name: "burn", frames: [0, 1, 2, 3, 4, 5], fps: 9.0),
+    ],
+)

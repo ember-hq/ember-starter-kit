@@ -81,3 +81,23 @@ fn not_a_wav_is_refused() {
     let err = wav_to_ogg(b"OggS not a wav").unwrap_err();
     assert!(err.starts_with("not a WAV file"), "{err}");
 }
+
+/// The Project tab's card reads a sound's length and rate from its
+/// headers (the last Ogg page for an OGG), without decoding it.
+#[test]
+fn a_sound_length_is_read_from_its_headers() {
+    let dir = std::env::temp_dir().join(format!("ember-editor-ogg-info-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = tone(2, 16, false);
+    std::fs::write(dir.join("tone.wav"), &wav).unwrap();
+    std::fs::write(dir.join("tone.ogg"), wav_to_ogg(&wav).unwrap()).unwrap();
+    std::fs::write(dir.join("junk.ogg"), b"OggS nothing").unwrap();
+    for name in ["tone.wav", "tone.ogg"] {
+        let (secs, rate) = ember_editor::files::sound_info(&dir.join(name)).unwrap();
+        assert!((secs - 0.5).abs() < 0.01, "{name}: {secs}");
+        assert_eq!(rate, 44_100, "{name}");
+    }
+    assert_eq!(ember_editor::files::sound_info(&dir.join("junk.ogg")), None);
+    assert_eq!(ember_editor::files::sound_info(&dir.join("none.wav")), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

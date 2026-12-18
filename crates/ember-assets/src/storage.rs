@@ -153,8 +153,11 @@ pub fn is_valid_key(key: &str) -> bool {
 
 /// Where a game's native saves go: `$EMBER_SAVE_HOME/<slug>` if that is
 /// set, else the platform's data folder: `~/Library/Application
-/// Support/Ember/saves/<slug>` on macOS, `%APPDATA%\Ember\saves\<slug>`
-/// on Windows, `$XDG_DATA_HOME/ember/saves/<slug>` (or
+/// Support/Ember/saves/<slug>` on macOS and iOS (on iOS `~` is the app's
+/// own container, where only `Library/` and `Documents/` can be written),
+/// `%APPDATA%\Ember\saves\<slug>` on Windows, the app's private files
+/// folder on Android (`/data/data/<package>/files/ember/saves/<slug>`:
+/// it has no `HOME`), and `$XDG_DATA_HOME/ember/saves/<slug>` (or
 /// `~/.local/share/ember/saves/<slug>`) elsewhere. A `slug` that is not
 /// a valid key goes under `invalid` so it never escapes the folder.
 pub fn saves_dir(slug: &str) -> PathBuf {
@@ -163,24 +166,70 @@ pub fn saves_dir(slug: &str) -> PathBuf {
     if let Some(home) = var("EMBER_SAVE_HOME") {
         return PathBuf::from(home).join(slug);
     }
+    let package = if cfg!(target_os = "android") {
+        android_package()
+    } else {
+        None
+    };
+    data_folder(std::env::consts::OS, &var, package.as_deref())
+        .join("saves")
+        .join(slug)
+}
+
+/// The folder `saves/` goes in, on the platform `os` (as
+/// `std::env::consts::OS` names it), with the environment `var` and, on
+/// Android, the app's package name. Pure, so every platform is tested
+/// on any.
+fn data_folder(
+    os: &str,
+    var: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    android_package: Option<&str>,
+) -> PathBuf {
     let home = var("HOME")
         .or_else(|| var("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let base = if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/Ember")
-    } else if cfg!(windows) {
-        var("APPDATA")
+        .map(PathBuf::from);
+    match os {
+        "macos" | "ios" => home
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Library/Application Support/Ember"),
+        "windows" => var("APPDATA")
             .map(PathBuf::from)
-            .unwrap_or(home)
-            .join("Ember")
-    } else {
-        var("XDG_DATA_HOME")
+            .or(home)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Ember"),
+        "android" => match android_package {
+            Some(package) => PathBuf::from("/data/data")
+                .join(package)
+                .join("files/ember"),
+            None => home.unwrap_or_else(|| PathBuf::from(".")).join("ember"),
+        },
+        _ => var("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"))
-            .join("ember")
-    };
-    base.join("saves").join(slug)
+            .or_else(|| home.map(|h| h.join(".local/share")))
+            .unwrap_or_else(|| PathBuf::from(".local/share"))
+            .join("ember"),
+    }
+}
+
+/// The running app's package name, read from `/proc/self/cmdline` (an
+/// Android app's process is named after it; a second process of the
+/// same app adds `:name`).
+fn android_package() -> Option<String> {
+    let line = std::fs::read("/proc/self/cmdline").ok()?;
+    package_of(&line)
+}
+
+/// The package in a `/proc/self/cmdline`: its first word, up to a `:`.
+fn package_of(cmdline: &[u8]) -> Option<String> {
+    let first = cmdline.split(|b| *b == 0).next()?;
+    let name = String::from_utf8_lossy(first);
+    let name = name.split(':').next()?.trim();
+    let valid = !name.is_empty()
+        && name.contains('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'));
+    valid.then(|| name.to_string())
 }
 
 /// Write `bytes` to `path` whole or not at all: into a file beside it,
@@ -297,4 +346,85 @@ mod backend {
 #[unsafe(no_mangle)]
 pub extern "C" fn ember_storage_crate_version() -> u32 {
     PLUGIN_VERSION
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+
+    #[test]
+    fn each_platform_has_its_data_folder() {
+        let home = env(&[("HOME", "/h")]);
+        assert_eq!(
+            data_folder("macos", &home, None),
+            PathBuf::from("/h/Library/Application Support/Ember")
+        );
+        assert_eq!(
+            data_folder("linux", &home, None),
+            PathBuf::from("/h/.local/share/ember")
+        );
+        let xdg = env(&[("HOME", "/h"), ("XDG_DATA_HOME", "/x")]);
+        assert_eq!(data_folder("linux", &xdg, None), PathBuf::from("/x/ember"));
+        let win = env(&[("USERPROFILE", "C:/u"), ("APPDATA", "C:/a")]);
+        assert_eq!(
+            data_folder("windows", &win, None),
+            PathBuf::from("C:/a/Ember")
+        );
+    }
+
+    #[test]
+    fn ios_saves_in_the_containers_library() {
+        // Only Library/, Documents/ and tmp/ of the container are writable.
+        let home = env(&[("HOME", "/var/mobile/Containers/Data/Application/ID")]);
+        assert_eq!(
+            data_folder("ios", &home, None),
+            PathBuf::from(
+                "/var/mobile/Containers/Data/Application/ID/Library/Application Support/Ember"
+            )
+        );
+    }
+
+    #[test]
+    fn android_saves_in_the_apps_files_folder() {
+        let none = env(&[]);
+        assert_eq!(
+            data_folder("android", &none, Some("rs.ember.butterpaws")),
+            PathBuf::from("/data/data/rs.ember.butterpaws/files/ember")
+        );
+        // No package found: never the root of the disk.
+        assert_eq!(
+            data_folder("android", &none, None),
+            PathBuf::from("./ember")
+        );
+    }
+
+    #[test]
+    fn the_package_is_the_first_word_of_the_command_line() {
+        assert_eq!(
+            package_of(b"rs.ember.butterpaws\0\0\0"),
+            Some("rs.ember.butterpaws".into())
+        );
+        assert_eq!(
+            package_of(b"rs.ember.butterpaws:music\0"),
+            Some("rs.ember.butterpaws".into())
+        );
+        // Not a package: a plain program, a path, nothing.
+        assert_eq!(package_of(b"ember-player\0game\0"), None);
+        assert_eq!(package_of(b"/system/bin/app_process\0"), None);
+        assert_eq!(package_of(b""), None);
+    }
 }

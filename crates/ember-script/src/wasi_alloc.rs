@@ -25,3 +25,10 @@ unsafe impl GlobalAlloc for WasiAllocator {
 
 #[global_allocator]
 static ALLOCATOR: WasiAllocator = WasiAllocator;
+
+/// Read by miniquad's `init_plugins` and compared with `web/wasi_shim.js`'s
+/// `version`: without it the page logs that the shim "is not used".
+#[unsafe(no_mangle)]
+pub extern "C" fn ember_wasi_shim_crate_version() -> u32 {
+    1
+}

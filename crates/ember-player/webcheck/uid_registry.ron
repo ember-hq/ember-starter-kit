@@ -1,0 +1,9 @@
+(
+    assets: {
+        "art/flame.png": "uid://flame_7c905",
+        "scripts/check.luau": "uid://check_b1e88",
+        "scripts/mover.luau": "uid://mover_915b4",
+        "shaders/tint.eshader": "uid://tint_5dffa",
+        "tiles/walls.etileset": "uid://walls_ae071",
+    },
+)

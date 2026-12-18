@@ -35,6 +35,10 @@ fn assets() -> AssetServer {
             .with(
                 "sprites/spark.esprites",
                 r#"(texture: "art/pixel.png", frame_size: (1.0, 1.0), clips: [(name: "glow", frames: [0], fps: 1.0)])"#,
+            )
+            .with(
+                "sprites/ember.esprites",
+                r#"(texture: "art/pixel.png", frame_size: (2.0, 2.0), clips: [(name: "cool", frames: [0], fps: 1.0)])"#,
             ),
     )
     .unwrap()
@@ -97,6 +101,41 @@ fn a_sprite_loads_its_texture_in_ready_and_draws_it_centred() {
     assert_eq!(dst, Rect::new(99.0, 49.0, 2.0, 2.0));
     assert_eq!(src, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
     assert_eq!(tint, Color::WHITE);
+}
+
+/// A script that gives a running sprite another picture, or another sheet
+/// and one of its clips, sees it from the next frame on.
+#[test]
+fn a_picture_changed_while_the_game_runs_is_loaded() {
+    let mut tree = NodeTree::with_root(Sprite::default());
+    let root = tree.root().unwrap();
+    let classes = builtin_classes();
+    let spark = PackedScene::from_ron(
+        r#"(format: 1, uid: "uid://spark", nodes: [(name: "Spark", class: "AnimatedSprite",
+            properties: {"frames": String("sprites/spark.esprites")})])"#,
+    )
+    .unwrap();
+    let files = assets();
+    let library = ember_scene::SceneLibrary::new(Some(&classes), Some(&files));
+    let spark = library.instantiate(&spark, &mut tree).unwrap();
+    tree.attach(spark, root).unwrap();
+    let mut game = run(tree);
+
+    let sprite = game.tree.get_as_mut::<Sprite>(root).unwrap();
+    assert!(sprite.loaded_texture().is_none());
+    sprite.texture = "art/pixel.png".into();
+    let sheet = game.tree.get_as_mut::<AnimatedSprite>(spark).unwrap();
+    assert!(!sheet.play("cool"), "this sheet has no such clip");
+    sheet.frames_path = "sprites/ember.esprites".into();
+    assert!(sheet.play("cool"), "the one on its way may have");
+    game.process(0.016);
+
+    let tree = &game.tree;
+    let sprite = tree.get_as::<Sprite>(root).unwrap();
+    assert!(sprite.loaded_texture().is_some());
+    let sheet = tree.get_as::<AnimatedSprite>(spark).unwrap();
+    assert!(sheet.frames().unwrap().texture_id.is_some());
+    assert_eq!(sheet.current_clip().unwrap().name, "cool");
 }
 
 #[test]
@@ -192,6 +231,26 @@ fn a_label_aligns_its_text_on_its_origin() {
         .expect("the label draws its text");
     assert!((pos.x - (400.0 - width / 2.0)).abs() < 1e-3, "{pos}");
     assert!(pos.y > 10.0, "the baseline is below the top: {pos}");
+}
+
+#[test]
+fn labels_at_the_same_height_share_a_baseline() {
+    let mut h = Harness::new();
+    h.render.text_ink = true;
+    for text in ["new game", "help", "EMBER"] {
+        let tree = NodeTree::with_root(Label2D::new(text));
+        tree.draw(&mut ember_scene::DrawContext::new(&mut h.render));
+    }
+    let baselines: Vec<f32> = h
+        .render
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawText { pos, .. } => Some(pos.y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(baselines, [baselines[0]; 3]);
 }
 
 // --- Timer ----------------------------------------------------------
@@ -549,4 +608,45 @@ fn every_library_class_loads_from_a_scene_file() {
         ShapeKind::Circle
     );
     let _ = ClassDbNodes::instantiate_node(&classes, "Node").unwrap();
+}
+
+#[test]
+fn layers_of_one_piece_start_in_the_same_frame_and_follow_their_volume() {
+    let mut game = run(NodeTree::with_root(Node2D::new()));
+    let root = game.tree.root().unwrap();
+    let mut ids = Vec::new();
+    for path in ["music/theme.ogg", "sfx/hit.wav"] {
+        let mut layer = MusicPlayer::new(path);
+        layer.autoplay = true;
+        layer.sync = "night".into();
+        let id = game.tree.insert(layer);
+        game.tree.attach(id, root).unwrap();
+        ids.push(id);
+    }
+    game.process(0.016);
+    let clips: Vec<_> = audio_calls(&game)
+        .iter()
+        .filter_map(|c| match c {
+            RecordedAudioCall::LoadClip(clip) => Some(*clip),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clips.len(), 2);
+    let started = |g: &ember_scene::SceneLoop<MockRenderer, MockAudio>| {
+        audio_calls(g)
+            .iter()
+            .filter(|c| matches!(c, RecordedAudioCall::PlayLooped { .. }))
+            .count()
+    };
+    assert_eq!(started(&game), 2, "both were ready: both started");
+
+    // A volume changed while it plays reaches the backend, once.
+    game.tree.get_as_mut::<MusicPlayer>(ids[1]).unwrap().volume = 0.25;
+    game.process(0.016);
+    game.process(0.016);
+    let sets = audio_calls(&game)
+        .iter()
+        .filter(|c| matches!(c, RecordedAudioCall::SetVolume { volume, .. } if *volume == 0.25))
+        .count();
+    assert_eq!(sets, 1);
 }

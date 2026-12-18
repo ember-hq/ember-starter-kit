@@ -60,6 +60,9 @@ impl AudioClipId {
 /// `offset_y` is the baseline offset the backend applies when drawing at
 /// a given Y. Matches macroquad's `TextDimensions` shape so the adapter
 /// is a direct field copy.
+///
+/// From `measure_text`, the height is the ink of the letters measured;
+/// from `measure_line`, it is a full line's.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TextMetrics {
     pub width: f32,
@@ -79,6 +82,15 @@ pub enum RenderFeature {
     CustomShaders,
     TextureArray,
     Instancing,
+    /// [`BlendMode`](crate::BlendMode)s other than `Alpha` (v0.4 L1).
+    BlendModes,
+    /// Off-screen [`Picture`](crate::Picture)s (v0.4 L1).
+    Pictures,
+    /// [`draw_lights`](crate::RenderingServer::draw_lights) (v0.4 L3).
+    Lights,
+    /// Shadows in `draw_lights`: without it, lights are drawn as if
+    /// nothing stood in their way (v0.4 L3, ADR-101).
+    Shadows,
 }
 
 /// How a texture is sampled when drawn larger or smaller than its
@@ -117,6 +129,34 @@ pub enum AudioFeature {
     PitchShift,
     Streaming,
     PositionalAudio,
+}
+
+/// One corner of a [`draw_triangles`](crate::RenderingServer::draw_triangles)
+/// triangle: where it is and its colour. The colour blends across the
+/// triangle from corner to corner (a gradient, a glow that fades out).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColorVertex {
+    pub pos: glam::Vec2,
+    pub color: ember_core::Color,
+}
+
+impl ColorVertex {
+    pub fn new(pos: glam::Vec2, color: ember_core::Color) -> Self {
+        Self { pos, color }
+    }
+}
+
+/// The plain average of `colors` (alpha too): what a backend without
+/// blended corners fills a triangle with.
+pub fn average_color(colors: &[ember_core::Color]) -> ember_core::Color {
+    if colors.is_empty() {
+        return ember_core::Color::new(0.0, 0.0, 0.0, 0.0);
+    }
+    let n = colors.len() as f32;
+    let sum = colors.iter().fold([0.0f32; 4], |s, c| {
+        [s[0] + c.r, s[1] + c.g, s[2] + c.b, s[3] + c.a]
+    });
+    ember_core::Color::new(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n)
 }
 
 /// One filled circle of a [`draw_circles`](crate::RenderingServer::draw_circles)

@@ -157,6 +157,24 @@ fn create_writes_the_template_with_the_games_name_and_window() {
 }
 
 #[test]
+fn an_empty_game_s_camera_looks_at_the_middle_of_its_canvas() {
+    // The scene view frames the canvas from (0, 0); a camera there would
+    // show its top-left corner in the middle of the game's screen.
+    let dir = temp_dir("camera");
+    for ((w, h), at) in [
+        ((320, 180), "Vec2(160.0, 90.0)"),
+        ((960, 540), "Vec2(480.0, 270.0)"),
+    ] {
+        let mut g = game(&dir, &format!("Camera {w}"), "empty");
+        g.resolution = (w, h);
+        let path = g.create().unwrap();
+        let scene = std::fs::read_to_string(path.join("scenes/main.escene")).unwrap();
+        let camera = &scene[scene.find("name: \"Camera2D\"").unwrap()..];
+        assert!(camera.contains(&format!("\"position\": {at}")), "{scene}");
+    }
+}
+
+#[test]
 fn a_smooth_game_gets_linear_tiles_and_a_missing_location_is_made() {
     let dir = temp_dir("smooth").join("not/yet/here");
     let mut g = game(&dir, "Soft", "platformer");
@@ -654,12 +672,18 @@ fn closing_a_dirty_game_asks_first() {
         .unwrap();
     assert!(editor(&w).unwrap().doc.is_dirty());
     press(&mut w, &[Key::LeftSuper, Key::LeftShift], Key::N);
-    let toolbar = panel::<ember_editor::app::Toolbar>(&w.tree)
+    let alert = panel::<ember_editor::app::UnsavedAlert>(&w.tree)
         .unwrap()
+        .alert
         .clone();
-    assert!(toolbar.popup_open(&w.tree), "the unsaved-changes dialog");
-    assert_eq!(button(&w, toolbar.save_quit).text, "Save and close");
-    click(&mut w, toolbar.save_quit);
+    assert!(alert.is_open(&w.tree), "the unsaved-changes alert");
+    assert_eq!(label(&w, alert.title), "Save the changes to main.escene?");
+    assert_eq!(
+        label(&w, alert.lines[0]),
+        "You are making a new game. Without saving, your"
+    );
+    assert_eq!(button(&w, alert.primary).text, "Save");
+    click(&mut w, alert.primary);
     idle(&mut w);
     let s = screen(&w).expect("on the start screen");
     assert!(s.form.is_some(), "New Game… opened the form");
@@ -701,4 +725,124 @@ fn a_scene_path_inside_a_game_opens_with_its_game() {
     let alone = dir.join("alone.escene");
     std::fs::copy(&level, &alone).unwrap();
     assert_eq!(project_of_scene(&alone), None);
+}
+
+#[test]
+fn removing_a_game_keeps_the_list_in_place_and_names_it() {
+    let home = temp_dir("remove-layout");
+    let store = Storage::in_dir("ember-editor", &home);
+    let mut recent = RecentGames::default();
+    // A long path, as a real one: its message must not widen the column.
+    let deep = home.join("a-long-folder-name/another-long-folder-name/and-one-more");
+    for (i, n) in ["Alpha", "Gone", "Beta"].iter().enumerate() {
+        let p = deep.join(n.to_lowercase());
+        if *n != "Gone" {
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join("game.eproject"), "").unwrap();
+        }
+        recent.touch(n, &p, i as u64);
+    }
+    recent.save(&store);
+    let mut w = open_window(store.clone());
+    let s = screen(&w).unwrap();
+    let x = button(&w, s.rows[0].open).rect().x;
+    let gone = s.rows.iter().find_map(|r| r.remove).unwrap();
+    click(&mut w, gone);
+    idle(&mut w);
+    let s = screen(&w).unwrap();
+    assert_eq!(s.rows.len(), 2);
+    for r in &s.rows {
+        assert_eq!(
+            button(&w, r.open).rect().x,
+            x,
+            "the list stays where it was"
+        );
+    }
+    assert_eq!(s.status, "Removed Gone from the list");
+}
+
+#[test]
+fn the_popups_sit_in_the_middle_and_the_folder_list_grows_with_the_window() {
+    use ember_editor::app::start::browser_list_height;
+    assert_eq!(browser_list_height(700.0), 700.0 - 64.0 - 196.0);
+    assert_eq!(browser_list_height(300.0), 260.0, "never below its least");
+    assert_eq!(browser_list_height(2000.0), 520.0, "nor above its most");
+
+    let home = temp_dir("popups");
+    let store = Storage::in_dir("ember-editor", home.join("config"));
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    let mut w = open_window(store);
+    let ui = screen(&w).unwrap().ui.clone().unwrap();
+    let rect = |w: &Window, id| w.tree.get_as::<Panel>(id).unwrap().rect();
+    let centred = |r: Rect| {
+        assert!((r.x - (1100.0 - r.x - r.w)).abs() <= 1.0, "{r:?}");
+        assert!((r.y - (700.0 - r.y - r.h)).abs() <= 1.0, "{r:?}");
+    };
+    click(&mut w, ui.new_game);
+    idle(&mut w);
+    centred(rect(&w, ui.card));
+    click(&mut w, ui.cancel);
+    click(&mut w, ui.open_game);
+    idle(&mut w);
+    centred(rect(&w, ui.browser_card));
+    let list = w
+        .tree
+        .get_as::<ScrollContainer>(ui.browser_scroll)
+        .unwrap()
+        .rect();
+    assert_eq!(list.h, browser_list_height(700.0));
+}
+
+#[test]
+fn the_new_game_form_and_the_folder_browser_close_with_their_cross() {
+    let home = temp_dir("cross");
+    let store = Storage::in_dir("ember-editor", &home);
+    RecentGames {
+        games: Vec::new(),
+        last_location: Some(home.join("games")),
+    }
+    .save(&store);
+    let mut w = open_window(store);
+    let ui = screen(&w).unwrap().ui.clone().unwrap();
+    click(&mut w, ui.new_game);
+    assert_eq!(button(&w, ui.close).base().tooltip, "Close (Esc)");
+    // At the card's top right, level with the title.
+    let card = w.tree.get_as::<Panel>(ui.card).unwrap().rect();
+    let cross = button(&w, ui.close).rect();
+    assert!(cross.x > card.x + card.w * 0.8, "{cross:?} in {card:?}");
+    assert!(cross.y < card.y + 40.0, "{cross:?} in {card:?}");
+    // The fields reach the card's right padding, as the cross's × does.
+    let name = w.tree.get_as::<TextInput>(ui.name_field).unwrap().rect();
+    assert!(
+        (card.x + card.w) - (name.x + name.w) <= 25.0,
+        "{name:?} in {card:?}"
+    );
+    click(&mut w, ui.close);
+    assert!(screen(&w).unwrap().form.is_none());
+    assert!(!home.join("games").exists(), "nothing written");
+
+    click(&mut w, ui.open_game);
+    assert!(screen(&w).unwrap().browse.is_some());
+    assert_eq!(button(&w, ui.browser_close).base().tooltip, "Close (Esc)");
+    click(&mut w, ui.browser_close);
+    assert!(screen(&w).unwrap().browse.is_none());
+    assert!(!screen(&w).unwrap().popup_open(&w.tree));
+}
+
+#[test]
+fn the_start_screen_offers_every_built_in_demo_with_its_length() {
+    let home = temp_dir("demos");
+    let store = Storage::in_dir("ember-editor", home.join("config"));
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    let w = open_window(store);
+    let ui = screen(&w).unwrap().ui.clone().unwrap();
+    let demos = ember_editor::demo::BUILT_IN;
+    assert_eq!(ui.demos.len(), demos.len());
+    for (&id, demo) in ui.demos.iter().zip(demos) {
+        let b = button(&w, id);
+        let name = demo.title.strip_prefix("Demo: ").unwrap();
+        assert!(b.text.ends_with(name), "{:?} for {:?}", b.text, demo.title);
+        assert_eq!(b.hint, demo.length);
+    }
+    let _ = std::fs::remove_dir_all(home);
 }

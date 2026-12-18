@@ -1,12 +1,14 @@
 //! E2 (ADR-072) in the editor window, headless: the Project tab lists
 //! a game made from the Platformer template, creates, renames and
-//! deletes files through its prompt, previews an image, imports one,
-//! and takes a scene or an image dragged onto the preview.
+//! deletes files from its bar, its row menus and its keys (names typed
+//! in place, v0.4 D7), filters the list, previews an image in its card,
+//! imports one, and takes a scene or an image dragged onto the preview.
 
 use ember_core::math::Rect;
 use ember_core::{ClassDB, MainLoop};
 use ember_editor::app::{
-    DockTab, EditorApp, EditorLayout, Outline, ProjectTab, build_app_tree, panel, preview_camera,
+    DockTab, EditorApp, EditorLayout, InlineEdit, NewKind, Outline, ProjectTab, UnsavedAlert,
+    build_app_tree, panel, preview_camera,
 };
 use ember_editor::project::{NewGame, TEMPLATES, open_project};
 use ember_input::{Input, InputSink, Key};
@@ -102,8 +104,19 @@ fn mouse(pos: Vec2, pressed: bool, down: bool, released: bool) -> Input {
     }
 }
 
+/// The middle of a button, a field or a row.
+#[track_caller]
 fn centre(e: &Editor, id: NodeId) -> Vec2 {
-    let r = e.tree.get_as::<Button>(id).unwrap().rect();
+    let r = if let Some(b) = e.tree.get_as::<Button>(id) {
+        b.rect()
+    } else if let Some(f) = e.tree.get_as::<TextInput>(id) {
+        f.rect()
+    } else {
+        e.tree
+            .get_as::<Panel>(id)
+            .expect("a button or a row")
+            .rect()
+    };
     assert!(r.w > 0.0 && r.h > 0.0, "laid out");
     Vec2::new(r.x + r.w / 2.0, r.y + r.h / 2.0)
 }
@@ -119,16 +132,105 @@ fn click(e: &mut Editor, id: NodeId) {
 
 #[track_caller]
 fn row(e: &Editor, rel: &str) -> NodeId {
-    tab(e)
-        .rows
-        .iter()
-        .find(|(_, f)| f.rel == rel)
-        .unwrap_or_else(|| panic!("no row {rel}"))
-        .0
+    tab(e).row(rel).unwrap_or_else(|| panic!("no row {rel}"))
 }
 
 fn rels(e: &Editor) -> Vec<String> {
-    tab(e).rows.iter().map(|(_, f)| f.rel.clone()).collect()
+    tab(e).rels()
+}
+
+/// Right-click the row of `rel`: its menu's items, as `(words, key)`.
+#[track_caller]
+fn menu(e: &mut Editor, rel: &str) -> Vec<(String, String)> {
+    let pos = centre(e, row(e, rel));
+    step(
+        e,
+        Input {
+            mouse_pos: pos,
+            mouse_right_pressed: true,
+            mouse_right_down: true,
+            ..Input::default()
+        },
+    );
+    step(
+        e,
+        Input {
+            mouse_pos: pos,
+            mouse_right_released: true,
+            ..Input::default()
+        },
+    );
+    idle(e);
+    let t = tab(e);
+    assert!(t.menu_open(&e.tree), "the menu of {rel} shows");
+    assert_eq!(t.menu_for.as_deref(), Some(rel));
+    assert_eq!(t.menu_items.len(), t.menu.rows().len());
+    menu_buttons(&t)
+        .into_iter()
+        .map(|id| {
+            let b = e.tree.get_as::<Button>(id).unwrap();
+            (b.text.clone(), b.hint.clone())
+        })
+        .collect()
+}
+
+/// The open menu's item rows (not its separators).
+fn menu_buttons(t: &ProjectTab) -> Vec<NodeId> {
+    t.menu
+        .rows()
+        .into_iter()
+        .zip(&t.menu_items)
+        .filter(|(_, a)| a.is_some())
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Right-click the row of `rel` and pick `item` in its menu.
+#[track_caller]
+fn choose(e: &mut Editor, rel: &str, item: &str) {
+    let items = menu(e, rel);
+    let t = tab(e);
+    let at = items
+        .iter()
+        .position(|(text, _)| text == item)
+        .unwrap_or_else(|| panic!("no {item} in {items:?}"));
+    let id = menu_buttons(&t)[at];
+    click(e, id);
+    assert!(!tab(e).menu_open(&e.tree), "picking closes the menu");
+}
+
+/// Press `keys` (held together); `false` if the editor quit.
+fn press(e: &mut Editor, keys: &[Key]) -> bool {
+    let running = step(
+        e,
+        Input {
+            keys_pressed: keys.to_vec(),
+            keys_down: keys.to_vec(),
+            ..Input::default()
+        },
+    );
+    idle(e) && idle(e) && running
+}
+
+fn alert_open(e: &Editor) -> bool {
+    panel::<UnsavedAlert>(&e.tree).unwrap().is_open(&e.tree)
+}
+
+/// The alert's title and message, joined.
+fn alert_text(e: &Editor) -> String {
+    let a = panel::<UnsavedAlert>(&e.tree).unwrap().alert.clone();
+    std::iter::once(a.title)
+        .chain(a.lines.iter().copied())
+        .map(|l| e.tree.get_as::<Label>(l).unwrap().text.clone())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Answer the alert with its main button.
+fn confirm(e: &mut Editor) {
+    let b = panel::<UnsavedAlert>(&e.tree).unwrap().alert.primary;
+    click(e, b);
 }
 
 fn show_project(e: &mut Editor) {
@@ -137,9 +239,10 @@ fn show_project(e: &mut Editor) {
     assert_eq!(panel::<Outline>(&e.tree).unwrap().tab, DockTab::Project);
 }
 
-/// Type `text` as the prompt's answer and press Enter.
+/// Type `text` in the name field typed in place and press Enter.
+#[track_caller]
 fn answer(e: &mut Editor, text: &str) {
-    let field = tab(e).prompt_field;
+    let field = tab(e).edit_field.expect("a name typed in place");
     e.tree
         .get_as_mut::<TextInput>(field)
         .unwrap()
@@ -181,19 +284,22 @@ fn the_tab_lists_the_game_and_creates_renames_and_deletes() {
             "game.eproject",
         ]
     );
-    assert_eq!(
-        e.tree
-            .get_as::<Button>(row(&e, "scenes/main.escene"))
-            .unwrap()
-            .hint,
-        "● open"
-    );
+    // The open scene says so; names and extensions are apart.
+    let main = tab(&e).row_texts(&e.tree, "scenes/main.escene");
+    assert_eq!(main, ["main", ".escene", "open"]);
+    // Nothing selected: no card.
+    let card = tab(&e).card.panel;
+    assert!(!e.tree.get(card).unwrap().visible());
 
-    // Select: details; folders open and close.
+    // Select: the card; folders open and close.
     let r = row(&e, "scripts/player.luau");
     click(&mut e, r);
-    assert_eq!(tab(&e).selected.as_deref(), Some("scripts/player.luau"));
-    assert!(label(&e, tab(&e).details).starts_with("scripts/player.luau · "));
+    let t = tab(&e);
+    assert_eq!(t.selected.as_deref(), Some("scripts/player.luau"));
+    assert!(e.tree.get(card).unwrap().visible());
+    assert_eq!(label(&e, t.card.title), "player.luau");
+    assert_eq!(label(&e, t.card.path), "scripts/player.luau");
+    assert_eq!(button_text(&e, t.card.primary), "Open");
     let r = row(&e, "tiles");
     click(&mut e, r);
     assert!(!rels(&e).contains(&"tiles/ground.etileset".to_string()));
@@ -201,32 +307,49 @@ fn the_tab_lists_the_game_and_creates_renames_and_deletes() {
     click(&mut e, r);
     assert!(rels(&e).contains(&"tiles/ground.etileset".to_string()));
 
-    // + Scene in the selected folder: created and opened.
+    // New scene beside the selected file: the name typed in a new row
+    // in its folder; created and opened.
     let r = row(&e, "scenes/main.escene");
     click(&mut e, r);
     let b = tab(&e).new_scene;
     click(&mut e, b);
-    assert_eq!(label(&e, tab(&e).prompt_text), "New scene in scenes");
+    assert_eq!(
+        tab(&e).edit,
+        Some(InlineEdit::New {
+            kind: NewKind::Scene,
+            folder: "scenes".into()
+        })
+    );
+    let edit_row = tab(&e).edit_row.unwrap();
+    let at = |rel: &str| e.tree.get_as::<Panel>(row(&e, rel)).unwrap().rect().y;
+    let new_y = e.tree.get_as::<HBox>(edit_row).map(|h| h.rect().y);
+    assert!(
+        new_y.is_none_or(|y| y > at("scenes") && y < at("scripts")),
+        "the new row is in scenes"
+    );
     answer(&mut e, "arena");
     assert!(dir.join("scenes/arena.escene").is_file());
     assert_eq!(opened(&e).as_deref(), Some("scenes/arena.escene"));
     assert_eq!(app(&e).doc.outline()[0].name, "Arena");
     assert_eq!(tab(&e).selected.as_deref(), Some("scenes/arena.escene"));
-    assert!(tab(&e).prompt.is_none());
+    assert!(tab(&e).edit.is_none());
 
-    // Rename a tile set: the main scene's reference follows it.
-    let r = row(&e, "tiles/ground.etileset");
-    click(&mut e, r);
-    let b = tab(&e).rename;
-    click(&mut e, b);
+    // Rename a tile set from its menu, in place: the main scene's
+    // reference follows it.
+    show_project(&mut e);
+    choose(&mut e, "tiles/ground.etileset", "Rename…");
+    assert_eq!(
+        tab(&e).edit,
+        Some(InlineEdit::Rename("tiles/ground.etileset".into()))
+    );
     assert_eq!(
         e.tree
-            .get_as::<TextInput>(tab(&e).prompt_field)
+            .get_as::<TextInput>(tab(&e).edit_field.unwrap())
             .unwrap()
             .text(),
-        "tiles/ground.etileset"
+        "ground.etileset"
     );
-    answer(&mut e, "tiles/floor.etileset");
+    answer(&mut e, "floor.etileset");
     assert!(dir.join("tiles/floor.etileset").is_file());
     let main = std::fs::read_to_string(dir.join("scenes/main.escene")).unwrap();
     assert!(main.contains("String(\"tiles/floor.etileset\")"), "{main}");
@@ -254,7 +377,8 @@ fn the_tab_lists_the_game_and_creates_renames_and_deletes() {
     assert_eq!(panel::<Outline>(&e.tree).unwrap().tab, DockTab::Scene);
     show_project(&mut e);
 
-    // With unsaved changes, renaming waits for a save.
+    // With unsaved changes, renaming waits for a save. F2 renames the
+    // selected file once the list was clicked.
     let root = e.tree.root().unwrap();
     let doc_root = app(&e).doc.root();
     e.tree
@@ -265,8 +389,12 @@ fn the_tab_lists_the_game_and_creates_renames_and_deletes() {
         .unwrap();
     let r = row(&e, "scripts/player.luau");
     click(&mut e, r);
-    let b = tab(&e).rename;
-    click(&mut e, b);
+    press(&mut e, &[Key::F2]);
+    assert_eq!(
+        tab(&e).edit,
+        Some(InlineEdit::Rename("scripts/player.luau".into()))
+    );
+    assert_eq!(app(&e).doc.root(), doc_root, "F2 renamed no node");
     answer(&mut e, "scripts/hero.luau");
     assert!(
         app(&e).status.starts_with("Save the scene first"),
@@ -282,15 +410,17 @@ fn the_tab_lists_the_game_and_creates_renames_and_deletes() {
     step(&mut e, save);
     idle(&mut e);
 
-    // Delete asks, names who uses it, and moves it to the trash.
-    let b = tab(&e).delete;
-    click(&mut e, b);
+    // Move to Trash asks, names who uses it, and moves it there.
+    choose(&mut e, "scripts/player.luau", "Move to Trash");
+    assert!(alert_open(&e));
     assert_eq!(
-        label(&e, tab(&e).prompt_text),
-        "Move scripts/player.luau to the trash? scenes/main.escene uses it."
+        alert_text(&e),
+        "Move player.luau to the Trash? scenes/main.escene uses it. \
+         You can take it back from the Trash."
     );
-    let ok = tab(&e).prompt_ok;
-    click(&mut e, ok);
+    assert!(dir.join("scripts/player.luau").is_file(), "only asked");
+    confirm(&mut e);
+    assert!(!alert_open(&e));
     assert!(!dir.join("scripts/player.luau").exists());
     assert!(trash.join("player.luau").is_file());
     assert_eq!(
@@ -304,23 +434,209 @@ fn the_tab_lists_the_game_and_creates_renames_and_deletes() {
         "reopening the scene that used it keeps the files showing"
     );
 
-    // The open scene cannot be deleted.
+    // The open scene cannot be deleted; Backspace asks too.
     let r = row(&e, "scenes/main.escene");
     click(&mut e, r);
-    let b = tab(&e).delete;
-    click(&mut e, b);
-    let ok = tab(&e).prompt_ok;
-    click(&mut e, ok);
+    let nodes = app(&e).doc.outline().len();
+    press(&mut e, &[Key::Backspace]);
+    assert!(alert_open(&e));
+    assert_eq!(app(&e).doc.outline().len(), nodes, "no node deleted");
+    confirm(&mut e);
     assert!(dir.join("scenes/main.escene").is_file());
     assert!(app(&e).status.contains("is open"), "{}", app(&e).status);
 
-    // Cancel closes the prompt and does nothing.
+    // Escape cancels a new row and makes nothing.
     let b = tab(&e).new_folder;
     click(&mut e, b);
-    assert!(tab(&e).prompt.is_some());
-    let cancel = tab(&e).prompt_cancel;
-    click(&mut e, cancel);
-    assert!(tab(&e).prompt.is_none());
+    assert!(tab(&e).edit.is_some());
+    let field = tab(&e).edit_field.unwrap();
+    e.tree
+        .get_as_mut::<TextInput>(field)
+        .unwrap()
+        .set_text("unused");
+    assert!(press(&mut e, &[Key::Escape]), "Escape there is no quit");
+    assert!(tab(&e).edit.is_none());
+    assert!(!dir.join("scenes/unused").exists());
+    assert!(!alert_open(&e));
+}
+
+#[test]
+fn each_kind_has_its_own_menu() {
+    let (mut e, dir, _) = editor();
+    std::fs::write(dir.join("scenes/blip.wav"), tone_wav()).unwrap();
+    std::fs::copy(fixture_png(), dir.join("scenes/pixel.png")).unwrap();
+    show_project(&mut e);
+    // Closed and opened again, the folder lists them.
+    for _ in 0..2 {
+        let r = row(&e, "scenes");
+        click(&mut e, r);
+    }
+    let words =
+        |items: &[(String, String)]| items.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>();
+    let reveal = ember_editor::app::project_tab::reveal_text();
+    let cmd_d = ember_editor::app::style::command_key("D");
+    // The open scene: F6 plays it; keys shown where the list has them.
+    let items = menu(&mut e, "scenes/main.escene");
+    assert_eq!(
+        items,
+        [
+            ("Open", "Enter"),
+            ("Place in scene", ""),
+            ("Play this scene", "F6"),
+            ("Rename…", "F2"),
+            ("Duplicate", cmd_d.as_str()),
+            ("Copy path", ""),
+            (reveal, ""),
+            ("Move to Trash", "Del"),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+    );
+    assert!(press(&mut e, &[Key::Escape]), "Escape closes the menu");
+    assert!(!tab(&e).menu_open(&e.tree));
+    assert!(!alert_open(&e));
+    // The card's ⋯ opens the same menu above it; again closes it.
+    let more = tab(&e).card.more;
+    click(&mut e, more);
+    let t = tab(&e);
+    assert!(t.menu_open(&e.tree));
+    assert_eq!(t.menu_for.as_deref(), Some("scenes/main.escene"));
+    let (m, b) = (
+        t.menu.rect(&e.tree).unwrap(),
+        e.tree.get_as::<Button>(more).unwrap().rect(),
+    );
+    assert!(m.y + m.h <= b.y, "above the ⋯: {m:?} {b:?}");
+    // Right edges lined up, unless that would push it out at the left.
+    let lined_up = (m.x + m.w - (b.x + b.w)).abs() < 0.5;
+    assert!(lined_up || m.x <= 4.0, "{m:?} {b:?}");
+    assert!(
+        e.tree.get_as::<Button>(more).unwrap().selected,
+        "shown open"
+    );
+    // The delete item reads in red.
+    let delete = *menu_buttons(&t).last().unwrap();
+    let red = ember_editor::app::style::palette().error;
+    assert_eq!(
+        e.tree.get_as::<Button>(delete).unwrap().text_color,
+        Some(red)
+    );
+    click(&mut e, more);
+    assert!(!tab(&e).menu_open(&e.tree), "the ⋯ again closes it");
+    // A folder makes things in it; nothing to open or duplicate.
+    assert_eq!(
+        words(&menu(&mut e, "scenes")),
+        [
+            "New scene",
+            "New script",
+            "New folder",
+            "Import…",
+            "Convert WAVs to OGG",
+            "Rename…",
+            "Copy path",
+            reveal,
+            "Move to Trash"
+        ]
+    );
+    press(&mut e, &[Key::Escape]);
+    // An image: place it, its filter.
+    assert_eq!(
+        words(&menu(&mut e, "scenes/pixel.png"))[..2],
+        ["Place in scene", "Smooth when scaled (Linear)"]
+    );
+    press(&mut e, &[Key::Escape]);
+    // A sound: play, place, loop, convert.
+    assert_eq!(
+        words(&menu(&mut e, "scenes/blip.wav"))[..4],
+        ["Play", "Place in scene", "Loop", "Convert to OGG"]
+    );
+    press(&mut e, &[Key::Escape]);
+    // The project file: its settings.
+    assert_eq!(
+        words(&menu(&mut e, "game.eproject"))[0],
+        "Project Settings…"
+    );
+    press(&mut e, &[Key::Escape]);
+
+    // Copy path puts the path on the clipboard.
+    choose(&mut e, "scenes/main.escene", "Copy path");
+    assert_eq!(app(&e).status, "Copied the path scenes/main.escene");
+    // Duplicate makes a copy beside it, selected; ⌘D (Ctrl+D) too.
+    choose(&mut e, "scripts/player.luau", "Duplicate");
+    assert!(dir.join("scripts/player_copy.luau").is_file());
+    assert_eq!(
+        tab(&e).selected.as_deref(),
+        Some("scripts/player_copy.luau")
+    );
+    let r = row(&e, "scripts/player.luau");
+    click(&mut e, r);
+    let nodes = app(&e).doc.outline().len();
+    press(&mut e, &[Key::LeftControl, Key::D]);
+    assert!(dir.join("scripts/player_copy2.luau").is_file());
+    assert_eq!(app(&e).doc.outline().len(), nodes, "no node duplicated");
+    // A new script from a folder's menu goes in that folder.
+    choose(&mut e, "tiles", "New script");
+    assert_eq!(
+        tab(&e).edit,
+        Some(InlineEdit::New {
+            kind: NewKind::Script,
+            folder: "tiles".into()
+        })
+    );
+    answer(&mut e, "spin");
+    assert!(dir.join("tiles/spin.luau").is_file());
+}
+
+#[test]
+fn the_filter_and_the_keys_walk_the_list() {
+    let (mut e, _dir, _) = editor();
+    show_project(&mut e);
+    // The filter keeps the matches and their folders, the match lit.
+    let field = tab(&e).filter_field;
+    click(&mut e, field);
+    step(
+        &mut e,
+        Input {
+            chars_typed: "pla".chars().collect(),
+            ..Input::default()
+        },
+    );
+    idle(&mut e);
+    assert_eq!(tab(&e).filter, "pla");
+    assert_eq!(rels(&e), ["scripts", "scripts/player.luau"]);
+    assert_eq!(
+        tab(&e).row_texts(&e.tree, "scripts/player.luau"),
+        ["pla", "yer", ".luau"]
+    );
+    // Escape clears it, and quits nothing.
+    assert!(press(&mut e, &[Key::Escape]));
+    assert_eq!(tab(&e).filter, "");
+    assert_eq!(rels(&e).len(), 8);
+    assert!(!alert_open(&e));
+
+    // The keys, once the list was clicked: ↓ selects the next row, ←
+    // closes a folder (then goes up to it), → opens it, Enter opens.
+    for _ in 0..2 {
+        // Closes it, then opens it again (the rows are made anew).
+        let r = row(&e, "scenes");
+        click(&mut e, r);
+    }
+    assert_eq!(tab(&e).selected.as_deref(), Some("scenes"));
+    let node = app(&e).selected;
+    press(&mut e, &[Key::Down]);
+    assert_eq!(tab(&e).selected.as_deref(), Some("scenes/main.escene"));
+    assert_eq!(app(&e).selected, node, "the scene's selection stays");
+    press(&mut e, &[Key::Down]);
+    press(&mut e, &[Key::Down]);
+    assert_eq!(tab(&e).selected.as_deref(), Some("scripts/player.luau"));
+    press(&mut e, &[Key::Left]);
+    assert_eq!(tab(&e).selected.as_deref(), Some("scripts"));
+    press(&mut e, &[Key::Left]);
+    assert!(!rels(&e).contains(&"scripts/player.luau".to_string()));
+    press(&mut e, &[Key::Right]);
+    assert!(rels(&e).contains(&"scripts/player.luau".to_string()));
+    press(&mut e, &[Key::Up]);
+    assert_eq!(tab(&e).selected.as_deref(), Some("scenes/main.escene"));
+    press(&mut e, &[Key::Enter]);
+    assert_eq!(opened(&e).as_deref(), Some("scenes/main.escene"));
 }
 
 fn fixture_png() -> PathBuf {
@@ -345,24 +661,32 @@ fn import_preview_and_drop_an_image_and_a_scene() {
     let b = tab(&e).import;
     click(&mut e, b);
     assert_eq!(
-        label(&e, tab(&e).prompt_text),
-        "Copy a file or folder into the project"
+        tab(&e).edit,
+        Some(InlineEdit::New {
+            kind: NewKind::Import,
+            folder: String::new()
+        })
     );
     answer(&mut e, &fixture_png().display().to_string());
     assert!(dir.join("pixel.png").is_file());
     assert_eq!(app(&e).status, "Imported pixel.png");
     assert_eq!(tab(&e).selected.as_deref(), Some("pixel.png"));
 
-    // Selecting it previews it.
+    // Selecting it previews it in the card, its size in the row too.
     let r = row(&e, "pixel.png");
     click(&mut e, r);
     let t = tab(&e);
     assert!(t.image.is_some(), "an Image under the tree");
     assert!(
-        label(&e, t.details).contains('×'),
+        label(&e, t.card.meta).starts_with("2 × 2 · "),
         "{}",
-        label(&e, t.details)
+        label(&e, t.card.meta)
     );
+    assert_eq!(
+        t.row_texts(&e.tree, "pixel.png"),
+        ["pixel", ".png", "2 × 2"]
+    );
+    assert_eq!(button_text(&e, t.card.primary), "Place in scene");
 
     // Drag it onto the preview: a Sprite at the drop point, one undo.
     let layout = EditorLayout::new(Vec2::new(1100.0, 700.0));
@@ -431,10 +755,6 @@ fn button_text(e: &Editor, id: NodeId) -> String {
     e.tree.get_as::<Button>(id).unwrap().text.clone()
 }
 
-fn disabled(e: &Editor, id: NodeId) -> bool {
-    e.tree.get_as::<Button>(id).unwrap().is_disabled()
-}
-
 #[test]
 fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
     let (mut e, dir, _) = editor();
@@ -462,15 +782,20 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
     );
     assert!(dir.join("sfx/coin.wav").is_file() && dir.join("pixel.png").is_file());
 
-    // An image: sharp by default; the button switches it.
+    // An image: sharp by default; its menu switches it.
     let r = row(&e, "pixel.png");
     click(&mut e, r);
     let t = tab(&e);
-    assert_eq!(button_text(&e, t.filter), "Filter: Nearest");
-    assert!(disabled(&e, t.looping) && disabled(&e, t.to_ogg));
-    click(&mut e, t.filter);
-    assert_eq!(button_text(&e, tab(&e).filter), "Filter: Linear");
-    assert!(label(&e, tab(&e).details).ends_with("filter Linear"));
+    assert!(label(&e, t.card.meta).ends_with("Nearest"));
+    assert!(!e.tree.get(t.card.player).unwrap().visible(), "no player");
+    choose(&mut e, "pixel.png", "Smooth when scaled (Linear)");
+    assert!(label(&e, tab(&e).card.meta).ends_with("Linear"));
+    assert_eq!(
+        menu(&mut e, "pixel.png")[1].0,
+        "Sharp pixels (Nearest)",
+        "the menu offers the way back"
+    );
+    press(&mut e, &[Key::Escape]);
     let import = std::fs::read_to_string(dir.join("import.ron")).unwrap();
     assert!(import.contains("\"pixel.png\""), "{import}");
     // Dropped, it keeps its filter.
@@ -495,13 +820,29 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
     let r = row(&e, "sfx/coin.wav");
     click(&mut e, r);
     let t = tab(&e);
-    assert!(disabled(&e, t.vol_up), "already at 100%");
-    click(&mut e, t.vol_down);
-    click(&mut e, t.vol_down);
-    click(&mut e, t.looping);
-    assert_eq!(button_text(&e, tab(&e).looping), "Loop: on");
-    assert!(label(&e, tab(&e).details).ends_with("volume 80%, loops"));
-    let b = tab(&e).play;
+    assert!(e.tree.get(t.card.player).unwrap().visible());
+    assert!(
+        label(&e, t.card.meta).starts_with("0.2 s · 22.0 kHz · "),
+        "{}",
+        label(&e, t.card.meta)
+    );
+    assert_eq!(label(&e, t.card.volume_text), "100 %", "full at first");
+    // The slider, dragged to 80 %; the loop button.
+    let bar = e.tree.get_as::<ProgressBar>(t.card.volume).unwrap().rect();
+    let y = bar.y + bar.h / 2.0;
+    let from = Vec2::new(bar.x + bar.w, y);
+    let to = Vec2::new(bar.x + bar.w * 0.79, y);
+    step(&mut e, mouse(from, true, true, false));
+    step(&mut e, mouse(to, false, true, false));
+    step(&mut e, mouse(to, false, false, true));
+    idle(&mut e);
+    click(&mut e, t.card.looping);
+    let t = tab(&e);
+    assert_eq!(label(&e, t.card.volume_text), "80 %");
+    assert!(e.tree.get_as::<Button>(t.card.looping).unwrap().selected);
+    let import = std::fs::read_to_string(dir.join("import.ron")).unwrap();
+    assert!(import.contains("\"sfx/coin.wav\""), "{import}");
+    let b = tab(&e).card.play;
     click(&mut e, b);
     assert_eq!(app(&e).status, "Playing sfx/coin.wav");
     let volume = e.audio().calls().iter().rev().find_map(|c| match c {
@@ -527,11 +868,12 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
     idle(&mut e);
     assert!(!app(&e).doc.is_dirty(), "{}", app(&e).status);
 
-    // → OGG: the file, the script, the scene and the settings follow.
+    // Convert to OGG: the file, the script, the scene and the settings
+    // follow.
     let r = row(&e, "sfx/coin.wav");
     click(&mut e, r);
-    let b = tab(&e).to_ogg;
-    assert!(!disabled(&e, b));
+    let b = tab(&e).card.primary;
+    assert_eq!(button_text(&e, b), "Convert to OGG");
     click(&mut e, b);
     let status = app(&e).status.clone();
     assert!(
@@ -545,9 +887,12 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
             .contains("\"sfx/coin.ogg\"")
     );
     assert_eq!(tab(&e).selected.as_deref(), Some("sfx/coin.ogg"));
-    assert!(label(&e, tab(&e).details).ends_with("volume 80%, loops"));
-    assert!(
-        disabled(&e, tab(&e).to_ogg),
+    let t = tab(&e);
+    assert_eq!(label(&e, t.card.volume_text), "80 %");
+    assert!(e.tree.get_as::<Button>(t.card.looping).unwrap().selected);
+    assert_eq!(
+        button_text(&e, t.card.primary),
+        "Place in scene",
         "an OGG has nothing to convert"
     );
     let player = app(&e)
@@ -563,40 +908,117 @@ fn import_settings_drops_and_wav_to_ogg_in_the_dock() {
     );
 }
 
-/// The buttons under the list fit the dock, measured with the editor's
-/// own font: some rows were wider than it, and the last was cut off.
+/// The bar and the card's buttons fit the narrowest dock, measured with
+/// the editor's own font.
 #[test]
-fn every_row_of_buttons_fits_the_dock() {
-    let (e, _dir, _) = editor();
-    let t = tab(&e);
-    let data = include_bytes!("../assets/NotoSans-EditorSubset.ttf");
-    let face = ttf_parser::Face::parse(data, 0).unwrap();
+fn the_bar_and_the_card_fit_the_dock() {
+    let (mut e, dir, _) = editor();
+    std::fs::write(dir.join("scenes/blip.wav"), tone_wav()).unwrap();
+    show_project(&mut e);
+    for _ in 0..2 {
+        let r = row(&e, "scenes");
+        click(&mut e, r);
+    }
+    let body = include_bytes!("../assets/NotoSans-EditorSubset.ttf");
+    let strong = include_bytes!("../assets/NotoSans-SemiBold-EditorSubset.ttf");
+    let body = ttf_parser::Face::parse(body, 0).unwrap();
+    let strong = ttf_parser::Face::parse(strong, 0).unwrap();
     let size = ember_editor::app::style::theme().font_size;
-    let width = |id: NodeId| {
+    let width = |e: &Editor, id: NodeId| {
         let b = e.tree.get_as::<Button>(id).unwrap();
-        // What a selected file turns these two into.
-        let text = match id {
-            id if id == t.filter => "Filter: Nearest",
-            id if id == t.looping => "Loop: off",
-            _ => b.text.as_str(),
+        if !b.base().visible {
+            return 0.0;
+        }
+        let face = if b.font == FontRole::Strong {
+            &strong
+        } else {
+            &body
         };
-        let units: u32 = text
+        let units: u32 = b
+            .text
             .chars()
             .map(|c| {
                 let g = face.glyph_index(c).expect("in the font");
                 u32::from(face.glyph_hor_advance(g).unwrap())
             })
             .sum();
-        units as f32 * size / f32::from(face.units_per_em()) + 2.0 * b.padding.unwrap().x
+        let pad = b.padding.map_or(16.0, |p| p.x);
+        units as f32 * size / f32::from(face.units_per_em()) + 2.0 * pad
     };
-    for row in [
-        vec![t.open, t.place, t.play, t.filter],
-        vec![t.rename, t.duplicate, t.delete, t.reveal],
-        vec![t.vol_down, t.vol_up, t.looping, t.to_ogg],
-        vec![t.new_scene, t.new_script, t.new_folder, t.import],
+    // Every kind's two buttons and the ⋯, in a 250 px dock.
+    for rel in [
+        "scenes/main.escene",
+        "scripts/player.luau",
+        "tiles/ground.etileset",
+        "game.eproject",
+        "scenes/blip.wav",
     ] {
-        let gaps = 2.0 * (row.len() - 1) as f32 + 12.0;
-        let total = row.iter().map(|id| width(*id)).sum::<f32>() + gaps;
-        assert!(total <= 250.0, "{total} px for a 250 px dock");
+        let r = row(&e, rel);
+        click(&mut e, r);
+        let c = tab(&e).card;
+        let more = e.tree.get_as::<Button>(c.more).unwrap().min_size().x;
+        // The card's sides, two gaps and the ⋯.
+        let total = width(&e, c.primary) + width(&e, c.secondary) + 2.0 * 12.0 + 2.0 * 6.0 + more;
+        assert!(total <= 250.0, "{rel}: {total} px for a 250 px dock");
     }
+    // The bar's four buttons are icons beside the filter.
+    let t = tab(&e);
+    for b in [t.new_scene, t.new_script, t.new_folder, t.import] {
+        let button = e.tree.get_as::<Button>(b).unwrap();
+        assert!(button.icon.is_some_and(|i| i.only), "an icon");
+        assert!(!button.base().tooltip.is_empty(), "with a tooltip");
+    }
+}
+
+#[test]
+fn picking_another_file_keeps_the_card_in_place_while_its_details_load() {
+    let (mut e, _dir, _t) = editor();
+    show_project(&mut e);
+    let card = |e: &Editor| {
+        let t = tab(e);
+        let r = e.tree.get_as::<Panel>(t.card.panel).unwrap().rect();
+        (r.y, r.h)
+    };
+    // A first pick settles the card.
+    let first = row(&e, "scenes/main.escene");
+    click(&mut e, first);
+    let settled = card(&e);
+    for rel in [
+        "scripts/player.luau",
+        "tiles/ground.etileset",
+        "game.eproject",
+    ] {
+        let c = centre(&e, row(&e, rel));
+        // The press picks the file; its size comes a frame later.
+        step(&mut e, mouse(c, true, true, false));
+        assert_eq!(card(&e), settled, "{rel}: the press frame");
+        step(&mut e, mouse(c, false, false, true));
+        assert_eq!(card(&e), settled, "{rel}: once its details came");
+        assert!(!label(&e, tab(&e).card.meta).is_empty(), "{rel}");
+    }
+}
+
+#[test]
+fn a_dialog_keeps_the_pointer_from_the_file_list_under_it() {
+    let (mut e, _game, _trash) = editor();
+    show_project(&mut e);
+    let rel = rels(&e).last().cloned().expect("a file to point at");
+    let pos = centre(&e, row(&e, &rel));
+    press(&mut e, &[Key::LeftSuper, Key::Comma]);
+    assert!(app(&e).prefs.open, "Cmd+, opens Editor Settings");
+    for _ in 0..3 {
+        step(&mut e, mouse(pos, false, false, false));
+    }
+    assert_eq!(
+        tab(&e).hovered,
+        None,
+        "a file under the dialog does not light"
+    );
+    step(&mut e, mouse(pos, true, true, false));
+    step(&mut e, mouse(pos, false, false, true));
+    assert_ne!(
+        tab(&e).selected.as_deref(),
+        Some(rel.as_str()),
+        "nor take the click"
+    );
 }
