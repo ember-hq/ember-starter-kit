@@ -22,7 +22,7 @@ This starter kit holds the engine and two games I made with it:
 ## Quick start
 
 You need Rust (stable, edition 2024: `rustup update`). On Linux, also
-`libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev`.
+`libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev`.
 
 ```sh
 git clone https://github.com/ember-hq/ember-starter-kit

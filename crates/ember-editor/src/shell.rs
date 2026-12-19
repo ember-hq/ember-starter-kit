@@ -583,6 +583,7 @@ pub fn repeats(key: Key) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     fn plain() -> Mods {
@@ -631,6 +632,8 @@ mod tests {
     }
 
     /// Polls `shell` until `done` holds for its screen, or two seconds pass.
+    /// Only the Unix tests run a program in a terminal.
+    #[cfg(unix)]
     fn wait(shell: &mut Shell, done: impl Fn(&Screen) -> bool) -> Screen {
         let start = Instant::now();
         loop {

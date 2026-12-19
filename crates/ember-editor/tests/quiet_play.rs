@@ -10,6 +10,7 @@ use ember_core::math::Rect;
 use ember_core::{Color, Variant};
 use ember_editor::Document;
 use ember_editor::app::{EditorApp, EditorCommand, RunState, Toolbar, build_app_tree, panel};
+#[cfg(unix)]
 use ember_editor::play::OutputLine;
 use ember_editor::prefs::PlayDefault;
 use ember_input::{Input, InputSink, Key};

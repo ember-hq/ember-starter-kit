@@ -3,8 +3,9 @@
 //! are saved in the editor's folder; Cancel puts them back; a pasted
 //! theme is imported; the General page's choices are written.
 //!
-//! The theme is one for the whole process, so every check that changes
-//! it is in this one test, in a test binary of its own.
+//! The theme is one for the whole process, and the tests share one
+//! settings folder: they take turns (`one_at_a_time`), in a test binary
+//! of their own.
 
 use ember_assets::AssetServer;
 use ember_assets::storage::Storage;
@@ -21,8 +22,16 @@ use ember_servers::{MockAudio, MockRenderer};
 use ember_ui::prelude::*;
 use glam::Vec2;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 
 type Editor = SceneLoop<MockRenderer, MockAudio>;
+
+/// Held for a whole test: a new editor applies its saved theme to the
+/// process, which would change the palette under another test's checks.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn editor() -> (Editor, PathBuf) {
     let dir = std::env::temp_dir().join(format!("ember-editor-app-prefs-{}", std::process::id()));
@@ -116,6 +125,7 @@ fn saved(config: &std::path::Path) -> EditorSettings {
 
 #[test]
 fn editor_settings_apply_at_once_cancel_puts_back_and_done_keeps() {
+    let _turn = one_at_a_time();
     let (mut e, config) = editor();
     let dark = EditorTheme::ember_dark();
     style::set_palette(dark.clone());
@@ -242,6 +252,7 @@ fn editor_settings_apply_at_once_cancel_puts_back_and_done_keeps() {
 
 #[test]
 fn the_cross_closes_editor_settings() {
+    let _turn = one_at_a_time();
     let (mut e, _) = editor();
     command_comma(&mut e);
     let d = dialog(&e);

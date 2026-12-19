@@ -4,7 +4,7 @@ mod common;
 use common::*;
 use ember_core::math::Rect;
 use ember_core::{Color, Object};
-use ember_input::{GamepadButton, Input, Key, MouseButton};
+use ember_input::{GamepadButton, Input, Key, MouseButton, wheel_points};
 use ember_scene::NodeName;
 use ember_ui::prelude::*;
 use ember_ui::widgets;
@@ -349,13 +349,14 @@ fn hover_enter_leave_and_wheel_reach_every_control_under_the_pointer() {
     });
     ui.mouse(Vec2::new(300.0, 300.0), false, true);
 
-    assert_eq!(
-        ui.get::<Recorder>(back).log,
-        ["enter", "down Left", "wheel -1", "leave", "up Left"]
-    );
+    // The wheel arrives in screen points, which each system reports in
+    // its own units (`wheel_points`).
+    let wheel = format!("wheel {}", wheel_points(Vec2::new(0.0, -1.0)).y);
+    let expected = ["enter", "down Left", wheel.as_str(), "leave", "up Left"];
+    assert_eq!(ui.get::<Recorder>(back).log, expected);
     assert_eq!(
         ui.get::<Recorder>(front).log,
-        ["enter", "down Left", "wheel -1", "leave", "up Left"],
+        expected,
         "v0.1 does not consume events"
     );
 }

@@ -175,9 +175,11 @@ pub(crate) trait Reach {
     fn field(&self, ud: &AnyUserData, name: &str) -> Option<Value>;
 }
 
-/// No userdata is reached.
+/// No userdata is reached (the editor's API uses it, so not on the web).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct NoReach;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Reach for NoReach {
     fn names(&self, _: &AnyUserData, _: bool) -> Option<Vec<String>> {
         None

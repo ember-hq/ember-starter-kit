@@ -30,7 +30,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Linux libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p moon-gate -p ember-player
       - name: Zip
@@ -69,7 +69,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # The libraries are for the native player, which lists a game's files.
       - name: binaryen (wasm-opt) and Linux libraries
-        run: sudo apt-get update && sudo apt-get install -y binaryen libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y binaryen libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
       - name: WASI SDK (Luau's C++)
         run: scripts/setup-wasi.sh
       - run: games/moon-gate/tools/build-web.sh

@@ -6,9 +6,9 @@ From a fresh clone to a game of your own.
 
 - **Rust**, stable, recent enough for edition 2024: install from
   [rustup.rs](https://rustup.rs), or `rustup update`.
-- **Linux only**: the libraries macroquad links against.
+- **Linux only**: the libraries macroquad links against, and udev for gamepads.
   ```sh
-  sudo apt install libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+  sudo apt install libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
   ```
 - **For the web build**: `make setup` adds the `wasm32-unknown-unknown`
   target (and clippy and rustfmt). `wasm-opt` from
