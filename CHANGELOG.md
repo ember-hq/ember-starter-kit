@@ -5,7 +5,17 @@ Notable changes to Ember, newest first. Versions follow
 may change the API. The numbers in brackets are the
 [design decisions](docs/decisions.md) behind each change.
 
-## [0.4.0] — 2026-12-18
+## [0.4.1] — 2026-12-19
+
+Sharper text. Nothing else has changed.
+
+- **Centred and right-aligned text is sharp.** A line an odd number of
+  pixels wide started on a half pixel, so a font's strokes spread over two
+  pixels at half strength. Every line of text now starts on a whole pixel:
+  a game pixel with sharp pixels on, a screen pixel otherwise. Labels,
+  buttons and the editor all gain; rotated text is drawn as before.
+
+## [0.4.0] — 2026-12-19
 
 Games can now glow, be lit and use shaders, play with a gamepad, go
 fullscreen and keep safer saves. The editor has a new look, a console

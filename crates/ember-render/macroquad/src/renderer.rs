@@ -314,6 +314,18 @@ impl MacroquadRenderer {
         }
     }
 
+    /// Where a line of text starts on screen, on a whole pixel when the
+    /// draw camera places it ([`snap_text`]). Under a model matrix
+    /// (rotation, a flip) the glyphs land between pixels anyway, so the
+    /// origin is left alone.
+    fn text_origin(&self, pos: Vec2) -> Vec2 {
+        let p = self.draw_cam.world_to_screen(pos);
+        if self.model_pushed {
+            return p;
+        }
+        snap_text(p, self.surface().scale)
+    }
+
     /// Screen pixels (physical ones) one unit covers now: through the
     /// draw camera, or the model matrix while one is pushed.
     fn pixels_per_unit(&self) -> f32 {
@@ -450,6 +462,18 @@ const TRIANGLE_BATCH: usize = 3 * 1000;
 /// one reads as 1.
 fn density(dpi: f32) -> f32 {
     if dpi > 0.0 { dpi } else { 1.0 }
+}
+
+/// A text origin in screen units, moved to the nearest whole pixel of a
+/// surface with `scale` pixels per unit. Glyphs are drawn from their
+/// atlas with linear filtering, so an origin on a half pixel (a centred
+/// line an odd number of pixels wide) smears every stroke over two
+/// pixels at half strength. A bad scale leaves the origin as it is.
+fn snap_text(p: Vec2, scale: f32) -> Vec2 {
+    if !(scale.is_finite() && scale > 0.0) {
+        return p;
+    }
+    (p * scale).round() / scale
 }
 
 fn scissor_box(r: Rect, dpi: f32) -> (i32, i32, i32, i32) {
@@ -1231,7 +1255,7 @@ impl RenderingServer for MacroquadRenderer {
 
     fn draw_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color) {
         self.draws += 1;
-        let p = self.draw_cam.world_to_screen(pos);
+        let p = self.text_origin(pos);
         let size = self.draw_cam.length(size);
         if let Some(font_id) = self.default_font
             && let Ok(font) = self.font(font_id)
@@ -1261,7 +1285,7 @@ impl RenderingServer for MacroquadRenderer {
         color: Color,
     ) {
         self.draws += 1;
-        let p = self.draw_cam.world_to_screen(pos);
+        let p = self.text_origin(pos);
         let size = self.draw_cam.length(size);
         let Ok(font_ref) = self.font(font) else {
             return;
@@ -1457,5 +1481,34 @@ mod scissor_tests {
             scissor_box(Rect::new(10.0, 20.0, 100.0, 50.0), 2.0),
             (20, 40, 200, 100)
         );
+    }
+}
+
+#[cfg(test)]
+mod text_snap_tests {
+    use super::*;
+
+    #[test]
+    fn a_half_pixel_origin_moves_to_a_whole_pixel() {
+        let p = snap_text(Vec2::new(131.5, 40.25), 1.0);
+        assert_eq!(p, Vec2::new(132.0, 40.0));
+    }
+
+    #[test]
+    fn a_whole_pixel_origin_stays() {
+        assert_eq!(snap_text(Vec2::new(12.0, 7.0), 1.0), Vec2::new(12.0, 7.0));
+    }
+
+    #[test]
+    fn on_a_high_dpi_window_it_snaps_to_physical_pixels() {
+        // Half a logical pixel is a whole physical one at 2x.
+        assert_eq!(snap_text(Vec2::new(10.5, 3.3), 2.0), Vec2::new(10.5, 3.5));
+    }
+
+    #[test]
+    fn a_bad_scale_leaves_the_origin_alone() {
+        let p = Vec2::new(1.5, 2.5);
+        assert_eq!(snap_text(p, 0.0), p);
+        assert_eq!(snap_text(p, f32::NAN), p);
     }
 }
