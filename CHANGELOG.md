@@ -5,6 +5,30 @@ Notable changes to Ember, newest first. Versions follow
 may change the API. The numbers in brackets are the
 [design decisions](docs/decisions.md) behind each change.
 
+## [0.4.2] — 2026-12-20
+
+Small additions for touch and portrait games, softer light, text on
+several lines and shortcuts for every keyboard. Nothing a 0.4 game uses
+has changed.
+
+- **Fingers in `ember-editor play`.** Input files take `touch` lines
+  (`touch tap 30 40`, `touch drag 140 50 8`, two fingers for a pinch), so
+  touch games can be tested with no window.
+- **A limit to how far the canvas grows.** `max_canvas` in the project's
+  window (Grow up to, on the Canvas card) stops a growing canvas at that
+  size; past it the window shows bars or the backdrop.
+- **`input.to_world(point)`** turns any screen point, such as a finger's
+  position, into world units through the camera.
+- **The Screen blend.** `blend: "Screen"` only lightens, so mist and
+  lantern haze stay soft where Add burns to white.
+- **`Label2D` lines.** A line break in `text` starts a new line,
+  `wrap_width` wraps long lines at spaces and `line_spacing` sets the gap.
+- **Editor shortcuts follow the letter typed.** On an AZERTY or QWERTZ
+  keyboard, Cmd/Ctrl+Z is the key that types `z`. Games still read keys
+  where they sit.
+- **Fixed:** a texture a script sets shows in that frame, and a font set
+  from a script loads.
+
 ## [0.4.1] — 2026-12-19
 
 Sharper text. Nothing else has changed.

@@ -124,13 +124,20 @@ impl<'a> NodeContext<'a> {
     /// (`ctx.render().set_camera`) before reading this, so hit tests
     /// and drawing agree on the same transform.
     pub fn pointer_world(&self) -> Vec2 {
+        self.to_world(self.pointer())
+    }
+
+    /// A point in screen (viewport) coordinates, like a touch's
+    /// position, in world space: the same way as
+    /// [`pointer_world`](Self::pointer_world).
+    pub fn to_world(&self, screen: Vec2) -> Vec2 {
         match self.tree.view() {
             Some(view) => {
                 let canvas = self.viewport();
                 view.camera(Vec2::new(canvas.w, canvas.h))
-                    .screen_to_world(self.pointer())
+                    .screen_to_world(screen)
             }
-            None => self.camera().screen_to_world(self.pointer()),
+            None => self.camera().screen_to_world(screen),
         }
     }
 

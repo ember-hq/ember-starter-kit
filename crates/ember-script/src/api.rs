@@ -8,6 +8,7 @@
 //! | `input.pressed(a)` / `down(a)` / `released(a)` | an action this frame |
 //! | `input.axis(neg, pos)` / `input.vector(l, r, u, d)` | -1..1 / a unit vector |
 //! | `input.pointer()` / `input.pointer_world()` | the mouse or first touch |
+//! | `input.to_world(p)` | a screen point (a touch's position) in world units, through the camera |
 //! | `input.touches()` | every finger: `{ id, position, phase }` |
 //! | `input.pasted()` | text the player pasted this frame, or `nil` |
 //! | `tree.find(path)` | a node by path from the scene's root, or `nil` |
@@ -17,6 +18,7 @@
 //! | `tree.set_paused(b)` / `tree.is_paused()` | only `"always"` nodes process while paused (`self:set_process_mode`) |
 //! | `tree.set_time_scale(s)` / `tree.time_scale()` | every `dt` times `s` (slow motion, 0 freezes) |
 //! | `tree.set_shadows(on)` / `tree.shadows()` | every light's shadows off or on (v0.4 L3) |
+//! | `tree.view_size()` | the screen's size in screen units, grown by the canvas fit |
 //! | `audio.play(clip, volume?, pitch?)` | play a sound once |
 //! | `audio.set_master_volume(v)` / `audio.master_volume()` | every sound, 0..1 |
 //! | `physics.ray(from, to, mask?)` | the first body on a line, where and on which side |
@@ -171,6 +173,13 @@ fn input(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "pointer_world",
         lua.create_function(move |_, ()| s.with_ctx(|ctx, _| vector(ctx.pointer_world())))?,
+    )?;
+    let s = shared.clone();
+    t.raw_set(
+        "to_world",
+        lua.create_function(move |_, p: mlua::Vector| {
+            s.with_ctx(|ctx, _| vector(ctx.to_world(Vec2::new(p.x(), p.y()))))
+        })?,
     )?;
     let s = shared.clone();
     t.raw_set(

@@ -42,6 +42,17 @@ void main() {
     gl_FragColor = vec4(mix(vec3(1.0), c.rgb, c.a), 1.0);
 }";
 
+/// Screen, `1 - (1 - src)(1 - dst)`: the colour goes out times its
+/// alpha, and the blend adds it to what is there times one minus it.
+const SCREEN: &str = "#version 100
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform sampler2D Texture;
+void main() {
+    lowp vec4 c = color * texture2D(Texture, uv);
+    gl_FragColor = vec4(c.rgb * c.a, c.a);
+}";
+
 /// A light where shadows may fall (ADR-101): its colour, already times
 /// its strength, is added by the alpha the shadows left in the map.
 const THROUGH: &str = "#version 100
@@ -120,11 +131,12 @@ pub enum Kind {
     Through,
     /// Multiplies the map's alpha by a soft shadow edge (ADR-105).
     Penumbra,
+    Screen,
 }
 
 #[derive(Default)]
 pub struct Looks {
-    materials: [Option<Option<Material>>; 8],
+    materials: [Option<Option<Material>>; 9],
     glow: Option<Texture2D>,
     /// True while drawing on a layer.
     pub layered: bool,
@@ -150,6 +162,7 @@ impl Looks {
             BlendMode::Alpha => None,
             BlendMode::Add => Some(Kind::Add),
             BlendMode::Multiply => Some(Kind::Multiply),
+            BlendMode::Screen => Some(Kind::Screen),
         };
         match kind.and_then(|k| self.material(k)) {
             Some(m) => gl_use_material(&m),
@@ -191,6 +204,7 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
         Kind::Through => THROUGH,
         Kind::Penumbra => PENUMBRA,
         Kind::Multiply => MULTIPLY,
+        Kind::Screen => SCREEN,
         Kind::Opaque => OPAQUE,
         Kind::SpriteFx => SPRITE_FX,
     };
@@ -207,6 +221,11 @@ fn load(kind: Kind) -> Result<Material, macroquad::Error> {
             Equation::Add,
             source,
             BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+        )),
+        Kind::Screen => Some(BlendState::new(
+            Equation::Add,
+            BlendFactor::One,
+            BlendFactor::OneMinusValue(BlendValue::SourceColor),
         )),
         Kind::Through => Some(BlendState::new(
             Equation::Add,

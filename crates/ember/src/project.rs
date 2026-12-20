@@ -204,6 +204,7 @@ impl LoadedProject {
         if w.virtual_resolution.is_some() {
             game.with_virtual_resolution(vw, vh)
                 .with_canvas_fit(w.fit)
+                .with_max_canvas(w.max_canvas.map(|(x, y)| (x as f32, y as f32)))
                 .with_sharp_pixels(w.sharp_pixels)
                 .with_backdrop(w.backdrop.as_deref())
         } else {

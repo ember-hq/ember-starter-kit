@@ -195,6 +195,8 @@ impl UserData for NodeHandle {
                 let v = from_lua_like(&value, &current)
                     .map_err(|e| located(lua, format!("`.{key}`: {e}")))?;
                 if this.with_node(|node| node.set_property(&key, &v))? {
+                    // Seen in the frame drawn next (`Node::catch_up`).
+                    this.shared.with_ctx(|ctx, _| ctx.tree().touch(this.id))?;
                     Ok(())
                 } else {
                     Err(located(lua, format!("`.{key}` would not take {v:?}")))

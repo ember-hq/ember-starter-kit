@@ -176,10 +176,15 @@ impl Shaders {
 /// failure here is a driver's, said and drawn plainly.
 fn compile(code: &ShaderCode, target: ShaderTarget, lay: Lay) -> Result<Material, ShaderError> {
     let mut fragment = code.glsl(target);
-    if lay == Lay::Blend(BlendMode::Multiply) {
+    let define = match lay {
+        Lay::Blend(BlendMode::Multiply) => Some("EMBER_MULTIPLY"),
+        Lay::Blend(BlendMode::Screen) => Some("EMBER_SCREEN"),
+        _ => None,
+    };
+    if let Some(name) = define {
         fragment = fragment.replacen(
             "#version 100\n",
-            "#version 100\n#define EMBER_MULTIPLY\n",
+            &format!("#version 100\n#define {name}\n"),
             1,
         );
     }
@@ -216,6 +221,15 @@ fn compile(code: &ShaderCode, target: ShaderTarget, lay: Lay) -> Result<Material
                 BlendFactor::Zero,
             ),
             BlendState::new(Equation::Add, BlendFactor::Zero, BlendFactor::One),
+        ),
+        // The shader gives the colour times its alpha (`EMBER_SCREEN`).
+        Lay::Blend(BlendMode::Screen) => (
+            BlendState::new(
+                Equation::Add,
+                BlendFactor::One,
+                BlendFactor::OneMinusValue(BlendValue::SourceColor),
+            ),
+            alpha_over,
         ),
         // The screen is opaque after a screen effect: its alpha too.
         Lay::Replace => (

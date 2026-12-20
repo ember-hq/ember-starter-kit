@@ -1653,3 +1653,38 @@ end
     // The script runs before the tween in a frame: it saw the first step.
     assert_eq!(g.field(root, "seen"), Some(Variant::Float(0.25)));
 }
+
+#[test]
+fn a_texture_a_script_sets_shows_in_the_frame_it_was_set() {
+    const PIXEL: &[u8] = include_bytes!("../../../assets/test_fixtures/pixel.png");
+    // The sprite runs first, then the script that changes it: without a
+    // catch-up the frame would draw the old picture once.
+    let mut tree = NodeTree::with_root(Node2D::default());
+    let root = tree.root().unwrap();
+    let pic = tree.insert(ember_scene::Sprite::new("art/a.png").named("Pic"));
+    tree.attach(pic, root).unwrap();
+    let brain = tree.insert(named("Brain"));
+    tree.attach(brain, root).unwrap();
+    tree.set_script(brain, ScriptRef::new("scripts/brain.luau"));
+    let script = br#"
+function process(self, dt)
+    tree.find("Pic").texture = "art/b.png"
+end
+"#;
+    let mut g = Game::project(
+        tree,
+        &[
+            ("art/a.png", PIXEL),
+            ("art/b.png", PIXEL),
+            ("scripts/brain.luau", script),
+        ],
+    );
+    g.frames(1);
+    assert!(g.errors().is_empty());
+    let assets = g.assets.clone().unwrap();
+    let b = assets.texture("art/b.png", &mut g.render).unwrap().get().id;
+    let a = assets.texture("art/a.png", &mut g.render).unwrap().get().id;
+    assert_ne!(a, b);
+    let sprite = g.tree.get_as::<ember_scene::Sprite>(pic).unwrap();
+    assert_eq!(sprite.loaded_texture().map(|(id, _)| id), Some(b));
+}

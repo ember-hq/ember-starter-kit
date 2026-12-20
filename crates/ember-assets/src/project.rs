@@ -109,6 +109,11 @@ pub struct ProjectWindow {
     /// `virtual_resolution`.
     #[serde(skip_serializing_if = "is_default")]
     pub fit: CanvasFit,
+    /// The most a canvas grows to under `fit`, `(width, height)` in
+    /// units: past it the window shows bars, or the `backdrop` (v0.5).
+    /// A side under the virtual resolution's counts as that side.
+    #[serde(skip_serializing_if = "is_default")]
+    pub max_canvas: Option<(u32, u32)>,
     /// A picture behind the canvas, filling the window: what the bars
     /// show instead of black (v0.4 H2).
     #[serde(skip_serializing_if = "is_default")]
@@ -154,6 +159,21 @@ impl CanvasFit {
             _ => base,
         }
     }
+
+    /// [`canvas`](Self::canvas), grown no further than `max` on each
+    /// side, and never under `base`.
+    pub fn canvas_within(
+        self,
+        base: (f32, f32),
+        window: (f32, f32),
+        max: Option<(f32, f32)>,
+    ) -> (f32, f32) {
+        let (w, h) = self.canvas(base, window);
+        match max {
+            Some((mw, mh)) => (w.min(mw.max(base.0)), h.min(mh.max(base.1))),
+            None => (w, h),
+        }
+    }
 }
 
 impl Default for ProjectWindow {
@@ -167,6 +187,7 @@ impl Default for ProjectWindow {
             resizable: true,
             sharp_pixels: false,
             fit: CanvasFit::Bars,
+            max_canvas: None,
             backdrop: None,
             fullscreen: false,
         }
@@ -613,6 +634,7 @@ mod tests {
             resizable: false,
             sharp_pixels: true,
             fit: CanvasFit::Taller,
+            max_canvas: Some((960, 1400)),
             backdrop: Some("assets/sides.png".into()),
             fullscreen: true,
         };
@@ -629,6 +651,7 @@ mod tests {
         assert!(
             !text.contains("sharp_pixels")
                 && !text.contains("fit")
+                && !text.contains("max_canvas")
                 && !text.contains("backdrop")
                 && !text.contains("fullscreen")
         );
@@ -644,6 +667,35 @@ mod tests {
         assert_eq!(CanvasFit::Wider.canvas(base, desk), (853.0, 480.0));
         assert_eq!(CanvasFit::Wider.canvas(base, phone), base);
         assert_eq!(CanvasFit::Both.canvas(base, phone), (270.0, 584.0));
+    }
+
+    #[test]
+    fn a_canvas_grows_no_further_than_its_max() {
+        let (base, wide, tall) = ((540.0, 960.0), (2560.0, 1080.0), (390.0, 844.0));
+        let max = Some((830.0, 1280.0));
+        assert_eq!(CanvasFit::Both.canvas(base, wide), (2276.0, 960.0));
+        assert_eq!(
+            CanvasFit::Both.canvas_within(base, wide, max),
+            (830.0, 960.0)
+        );
+        assert_eq!(
+            CanvasFit::Both.canvas_within(base, tall, max),
+            (540.0, 1169.0)
+        );
+        assert_eq!(
+            CanvasFit::Both.canvas_within(base, (390.0, 1200.0), max),
+            (540.0, 1280.0),
+            "a very tall phone stops at the max"
+        );
+        assert_eq!(
+            CanvasFit::Both.canvas_within(base, wide, None),
+            (2276.0, 960.0)
+        );
+        assert_eq!(
+            CanvasFit::Wider.canvas_within(base, wide, Some((300.0, 300.0))),
+            base,
+            "a max under the canvas never shrinks it"
+        );
     }
 
     #[test]

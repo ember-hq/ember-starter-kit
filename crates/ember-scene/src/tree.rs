@@ -102,6 +102,9 @@ pub struct NodeTree {
     profiler: crate::profiler::Profiler,
     /// Nodes whose process mode is not `Inherit`.
     process_modes: std::collections::HashMap<NodeId, ProcessMode>,
+    /// Nodes a script set a property on, caught up at the end of the
+    /// pass ([`Node::catch_up`]).
+    touched: Vec<NodeId>,
 }
 
 /// Whether a node processes while the tree is paused (v0.3 U3), or at
@@ -1014,6 +1017,7 @@ impl NodeTree {
         let hook = Some(crate::script::Callback::Process(dt));
         self.run_pass(servers, dt, hook, |node, ctx| node.process(dt, ctx));
         self.flush(servers);
+        self.catch_up(servers);
         self.profiler
             .pass_done(mark, crate::profiler::Part::Process);
         if !self.view_set {
@@ -1037,6 +1041,7 @@ impl NodeTree {
     pub fn physics_process(&mut self, servers: &mut Servers, fixed_dt: f32) {
         let mark = self.profiler.mark();
         self.physics_pass(servers, fixed_dt);
+        self.catch_up(servers);
         self.profiler
             .pass_done(mark, crate::profiler::Part::Physics);
     }
@@ -1061,6 +1066,26 @@ impl NodeTree {
         self.flush(servers);
         self.sync_physics(servers);
         self.detect_areas(servers);
+        self.flush(servers);
+    }
+
+    /// A script set a property of `id`: it catches up at the end of the
+    /// pass ([`Node::catch_up`]).
+    pub fn touch(&mut self, id: NodeId) {
+        if !self.touched.contains(&id) {
+            self.touched.push(id);
+        }
+    }
+
+    /// Run [`Node::catch_up`] on every node touched in this pass, then
+    /// what that queued.
+    fn catch_up(&mut self, servers: &mut Servers) {
+        if self.touched.is_empty() {
+            return;
+        }
+        for id in std::mem::take(&mut self.touched) {
+            self.with_node(id, servers, 0.0, None, |node, ctx| node.catch_up(ctx));
+        }
         self.flush(servers);
     }
 

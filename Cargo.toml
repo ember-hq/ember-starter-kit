@@ -23,7 +23,7 @@ exclude = ["games/afterglow"]
 
 [workspace.package]
 edition = "2024"
-version = "0.4.1"
+version = "0.4.2"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ember-hq/ember-starter-kit"
 publish = false

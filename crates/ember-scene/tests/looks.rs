@@ -235,3 +235,60 @@ fn a_taller_fit_gives_the_game_a_taller_viewport_and_the_pointer_follows() {
     g.draw();
     assert_eq!(g.rendering().viewport(), Rect::new(0.0, 0.0, 270.0, 480.0));
 }
+
+#[test]
+fn a_max_canvas_stops_the_growth_and_bars_the_rest() {
+    use ember_input::{Input, InputSink};
+    let mut g = game(false)
+        .with_canvas_fit(CanvasFit::Both)
+        .with_max_canvas(Some((400.0, 600.0)));
+    g.resize(1600.0, 480.0);
+    g.init();
+    g.draw();
+    assert_eq!(g.rendering().viewport(), Rect::new(0.0, 0.0, 400.0, 480.0));
+    assert_eq!(
+        g.screen_camera().world_to_screen(Vec2::ZERO),
+        Vec2::new(600.0, 0.0),
+        "the canvas sits in the middle, bars at its sides"
+    );
+    g.set_input(Input {
+        mouse_pos: Vec2::new(600.0, 0.0),
+        ..Default::default()
+    });
+    assert_eq!(g.input_mut().mouse_pos, Vec2::ZERO);
+    g.resize(540.0, 960.0);
+    g.draw();
+    assert_eq!(
+        g.rendering().viewport(),
+        Rect::new(0.0, 0.0, 270.0, 480.0),
+        "under the max, as before"
+    );
+}
+
+#[test]
+fn typed_keys_name_shortcuts_by_their_letter_and_keep_the_physical_ones() {
+    use ember_input::{Input, InputSink, Key};
+    let mut g = game(false).with_typed_keys();
+    // AZERTY: Cmd + the key right of Tab types `z`.
+    g.set_input(Input {
+        keys_pressed: vec![Key::W],
+        keys_down: vec![Key::LeftSuper, Key::W],
+        chars_typed: vec!['z'],
+        ..Default::default()
+    });
+    assert!(g.input_mut().is_key_pressed(Key::Z));
+    assert!(!g.input_mut().is_key_pressed(Key::W));
+    let game_view = g.input_mut().clone().with_physical_keys();
+    assert!(
+        game_view.is_key_pressed(Key::W),
+        "a game reads where it sits"
+    );
+    // A plain loop leaves keys as they are.
+    let mut plain = game(false);
+    plain.set_input(Input {
+        keys_pressed: vec![Key::W],
+        chars_typed: vec!['z'],
+        ..Default::default()
+    });
+    assert!(plain.input_mut().is_key_pressed(Key::W));
+}

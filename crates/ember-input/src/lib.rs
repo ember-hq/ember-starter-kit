@@ -24,6 +24,7 @@ pub mod action;
 pub mod gamepad;
 pub mod input;
 pub mod key;
+pub mod layout;
 pub mod mouse;
 pub mod prelude;
 pub mod step;
@@ -33,6 +34,7 @@ pub use action::{Action, ActionMap, ActionMapError, ActionResolver, ActionState,
 pub use gamepad::{GamepadAxis, GamepadButton};
 pub use input::{Input, InputSink, NOTCH_POINTS, OpenedFile, wheel_points};
 pub use key::Key;
+pub use layout::{KeyLayout, PhysicalKeys};
 pub use mouse::MouseButton;
 pub use step::StepInput;
 pub use touch::{TouchPhase, TouchPoint};

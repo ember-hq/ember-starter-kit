@@ -105,9 +105,24 @@ pub struct Input {
     /// `ActionResolver` (`SceneLoop::with_action_map`). Empty otherwise,
     /// and every `action*` query is then `false` / `0.0`.
     pub actions: ActionState,
+    /// The physical keys, when a [`KeyLayout`](crate::KeyLayout) renamed
+    /// `keys_*` by the letters they type (an app's shortcuts, v0.4.2).
+    pub physical: Option<Box<crate::layout::PhysicalKeys>>,
 }
 
 impl Input {
+    /// This frame with its physical keys back, if a
+    /// [`KeyLayout`](crate::KeyLayout) renamed them: what a game played
+    /// inside an app reads.
+    pub fn with_physical_keys(mut self) -> Self {
+        if let Some(keys) = self.physical.take() {
+            self.keys_pressed = keys.pressed;
+            self.keys_down = keys.down;
+            self.keys_released = keys.released;
+        }
+        self
+    }
+
     // --- Key queries ---
 
     /// True if `key` was pressed **this frame**.

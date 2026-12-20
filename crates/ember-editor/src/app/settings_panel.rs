@@ -101,6 +101,9 @@ pub struct Fields {
     /// The window-shape picture cards' buttons, in `CanvasFit::ALL`'s
     /// order.
     pub fits: [NodeId; 4],
+    /// The most the canvas grows to (v0.5).
+    pub max_w: NodeId,
+    pub max_h: NodeId,
     pub backdrop: NodeId,
 }
 
@@ -114,6 +117,8 @@ pub struct Typed {
     pub height: String,
     pub canvas_w: String,
     pub canvas_h: String,
+    pub max_w: String,
+    pub max_h: String,
     pub backdrop: String,
 }
 
@@ -235,6 +240,11 @@ pub fn change_count(d: &SettingsDraft, typed: &Typed) -> usize {
         .map_or((String::new(), String::new()), |(a, b)| {
             (a.to_string(), b.to_string())
         });
+    let (omw, omh) = ow
+        .max_canvas
+        .map_or((String::new(), String::new()), |(a, b)| {
+            (a.to_string(), b.to_string())
+        });
     let general = [
         typed.name != o.name,
         typed.version != o.version,
@@ -242,6 +252,7 @@ pub fn change_count(d: &SettingsDraft, typed: &Typed) -> usize {
         typed.width != ow.width.to_string(),
         typed.height != ow.height.to_string(),
         typed.canvas_w != ocw || typed.canvas_h != och,
+        typed.max_w != omw || typed.max_h != omh,
         typed.backdrop != ow.backdrop.clone().unwrap_or_default(),
         w.resizable != ow.resizable,
         w.fullscreen != ow.fullscreen,
@@ -497,6 +508,14 @@ impl SettingsPanel {
         let row = shell.row(
             tree,
             &card,
+            "Grow up to",
+            "The most the canvas grows in a window of another shape; past it, the picture behind shows. Leave empty for no limit.",
+            false,
+        );
+        let (max_w, max_h, _) = size_fields(tree, row);
+        let row = shell.row(
+            tree,
+            &card,
             "Behind the canvas",
             "A picture for the bars, like assets/sides.png.",
             false,
@@ -575,6 +594,8 @@ impl SettingsPanel {
                 fullscreen,
                 sharp,
                 fits: fit_cards.map(|c| c.button),
+                max_w,
+                max_h,
                 backdrop,
             },
             fit_cards,
@@ -616,6 +637,11 @@ impl SettingsPanel {
             .map_or((String::new(), String::new()), |(a, b)| {
                 (a.to_string(), b.to_string())
             });
+        let (mw, mh) = w
+            .max_canvas
+            .map_or((String::new(), String::new()), |(a, b)| {
+                (a.to_string(), b.to_string())
+            });
         for (id, text) in [
             (self.fields.name, project.name.clone()),
             (self.fields.version, project.version.clone()),
@@ -624,6 +650,8 @@ impl SettingsPanel {
             (self.fields.height, w.height.to_string()),
             (self.fields.canvas_w, cw),
             (self.fields.canvas_h, ch),
+            (self.fields.max_w, mw),
+            (self.fields.max_h, mh),
             (self.fields.backdrop, w.backdrop.clone().unwrap_or_default()),
         ] {
             if let Some(f) = node_mut::<TextInput>(tree, id) {
@@ -662,6 +690,8 @@ impl SettingsPanel {
             height: get(f.height),
             canvas_w: get(f.canvas_w),
             canvas_h: get(f.canvas_h),
+            max_w: get(f.max_w),
+            max_h: get(f.max_h),
             backdrop: get(f.backdrop),
         }
     }

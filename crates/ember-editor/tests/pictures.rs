@@ -11,7 +11,7 @@
 //! (on Linux with no display, under `xvfb-run`).
 
 use ember_editor::cli::Command;
-use ember_editor::pictures::{Control, Hands, InputEvent, InputScript, Shoot};
+use ember_editor::pictures::{Control, Hands, InputEvent, InputScript, Shoot, TouchStep};
 use ember_input::{ActionMap, GamepadAxis, GamepadButton, Key, MouseButton};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
@@ -268,6 +268,130 @@ fn hands_press_hold_and_let_go_frame_by_frame() {
     assert!(wrong.unwrap_err().starts_with("line 1: `jmup`"));
 }
 
+#[test]
+fn touch_lines_read_with_or_without_a_finger_id() {
+    let script = InputScript::parse(
+        "1 touch down 100 50\n\
+         2 touch move 2 110 55.5\n\
+         3 touch drag 140 50 8\n\
+         4 touch drag 3 10 20 2\n\
+         5 touch up\n\
+         6 touch cancel 2\n\
+         7 touch tap 4 30 40\n\
+         8 touch hold 30 40 12\n",
+    )
+    .unwrap();
+    let got: Vec<InputEvent> = script.lines.iter().map(|l| l.what.clone()).collect();
+    let v = Vec2::new;
+    assert_eq!(
+        got,
+        vec![
+            InputEvent::Touch(1, TouchStep::Down(v(100.0, 50.0))),
+            InputEvent::Touch(2, TouchStep::Move(v(110.0, 55.5))),
+            InputEvent::Touch(1, TouchStep::Drag(v(140.0, 50.0), 8)),
+            InputEvent::Touch(3, TouchStep::Drag(v(10.0, 20.0), 2)),
+            InputEvent::Touch(1, TouchStep::Up),
+            InputEvent::Touch(2, TouchStep::Cancel),
+            InputEvent::Touch(4, TouchStep::Tap(v(30.0, 40.0))),
+            InputEvent::Touch(1, TouchStep::Hold(v(30.0, 40.0), 12)),
+        ]
+    );
+}
+
+#[test]
+fn a_wrong_touch_line_says_what_it_takes() {
+    let err = |text: &str| InputScript::parse(text).unwrap_err();
+    assert!(err("5 touch").contains("what the finger does"));
+    assert!(err("5 touch dwn 1 2").contains("did you mean `down`?"));
+    assert!(err("5 touch down 10").contains("`touch down` takes [id] x y"));
+    assert!(err("5 touch down 1 2 3 4").contains("[id] x y"));
+    assert!(err("5 touch down 0 10 20").contains("whole number from 1"));
+    assert!(err("5 touch down 1.5 10 20").contains("whole number from 1"));
+    assert!(err("5 touch move x 20").contains("takes numbers"));
+    assert!(err("5 touch drag 10 20").contains("[id] x y frames"));
+    assert!(err("5 touch drag 10 20 0").contains("1 frame or more"));
+    assert!(err("5 touch up 1 2").contains("at most a finger's id"));
+    assert!(err("5 pinch").contains("or touch"));
+}
+
+#[test]
+fn a_finger_touches_before_it_moves_or_lifts() {
+    let wrong = |text: &str| Hands::new(&InputScript::parse(text).unwrap(), None).unwrap_err();
+    assert!(
+        wrong("1 touch up").starts_with("line 1: finger 1 is not down on frame 1"),
+        "{}",
+        wrong("1 touch up")
+    );
+    assert!(
+        wrong("3 touch down 1 1\n2 touch move 5 5").starts_with("line 2: finger 1 is not down")
+    );
+    assert!(wrong("1 touch down 1 1\n2 touch down 2 2").contains("already down (since frame 1)"));
+    assert!(wrong("1 touch down 1 1\n1 touch up").contains("the frame it touched"));
+    assert!(wrong("1 touch tap 1 1\n2 touch move 3 3").starts_with("line 2: finger 1 is not down"));
+    // Lines in any order: frame order decides.
+    let fine = "4 touch up\n1 touch down 1 1\n2 touch hold 2 5 5 3\n6 touch tap 9 9";
+    assert!(Hands::new(&InputScript::parse(fine).unwrap(), None).is_ok());
+}
+
+#[test]
+fn fingers_touch_slide_and_lift_frame_by_frame() {
+    use ember_input::{TouchPhase as P, TouchPoint};
+    let script = InputScript::parse(
+        "2 touch down 100 50\n\
+         4 touch drag 140 50 4\n\
+         7 touch up\n\
+         9 touch tap 2 30 40\n",
+    )
+    .unwrap();
+    let mut hands = Hands::new(&script, None).unwrap();
+    let frames: Vec<Vec<TouchPoint>> = (1..=11).map(|f| hands.input(f).touch_points).collect();
+    let one = |x: f32, phase| vec![TouchPoint::new(1, Vec2::new(x, 50.0), phase)];
+    assert!(frames[0].is_empty(), "frame 1: no finger yet");
+    assert_eq!(frames[1], one(100.0, P::Started));
+    assert_eq!(frames[2], one(100.0, P::Stationary));
+    // Over 4 frames (4 to 7), 10 a frame; lifted on 7, where it arrives.
+    assert_eq!(frames[3], one(110.0, P::Moved));
+    assert_eq!(frames[4], one(120.0, P::Moved));
+    assert_eq!(frames[5], one(130.0, P::Moved));
+    assert_eq!(frames[6], one(140.0, P::Ended), "arrives, then lifts");
+    assert!(frames[7].is_empty());
+    let two = |phase| vec![TouchPoint::new(2, Vec2::new(30.0, 40.0), phase)];
+    assert_eq!(frames[8], two(P::Started));
+    assert_eq!(frames[9], two(P::Ended), "a tap lifts on the next frame");
+    assert!(frames[10].is_empty());
+    assert_eq!(
+        hands.input(12).mouse_pos,
+        Vec2::ZERO,
+        "the mouse does not follow a finger"
+    );
+}
+
+#[test]
+fn two_fingers_pinch() {
+    use ember_input::TouchPhase as P;
+    let script = InputScript::parse(
+        "1 touch down 1 100 50\n\
+         1 touch down 2 140 50\n\
+         2 touch drag 1 110 50 2\n\
+         2 touch drag 2 130 50 2\n\
+         4 touch up 1\n\
+         4 touch up 2\n",
+    )
+    .unwrap();
+    let mut hands = Hands::new(&script, None).unwrap();
+    let at = |f: &[ember_input::TouchPoint]| -> Vec<(u64, f32, P)> {
+        f.iter().map(|t| (t.id, t.position.x, t.phase)).collect()
+    };
+    let f: Vec<_> = (1..=4).map(|n| hands.input(n).touch_points).collect();
+    assert_eq!(
+        at(&f[0]),
+        vec![(1, 100.0, P::Started), (2, 140.0, P::Started)]
+    );
+    assert_eq!(at(&f[1]), vec![(1, 105.0, P::Moved), (2, 135.0, P::Moved)]);
+    assert_eq!(at(&f[2]), vec![(1, 110.0, P::Moved), (2, 130.0, P::Moved)]);
+    assert_eq!(at(&f[3]), vec![(1, 110.0, P::Ended), (2, 130.0, P::Ended)]);
+}
+
 // —— Runs (a hidden window: need a display) ——————————————————————————
 
 fn temp(what: &str) -> PathBuf {
@@ -502,6 +626,76 @@ fn render_draws_the_scene_as_the_player_does() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(picture(&big).0, 320);
     assert_eq!(picture(&big).1, 240);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "opens a hidden window: run with -- --ignored where there is a display"]
+fn play_moves_fingers_and_a_drag_swipes() {
+    let dir = temp("touch");
+    write(
+        &dir,
+        "game.eproject",
+        r#"(
+    format: 1,
+    name: "Touch",
+    slug: "touch",
+    window: (width: 160, height: 90, virtual_resolution: Some((80, 45)), sharp_pixels: true),
+    main_scene: "scenes/main.escene",
+    actions: Some("actions.ron"),
+)"#,
+    );
+    write(
+        &dir,
+        "actions.ron",
+        r#"(actions: [(name: "flick", swipe: [Right])], swipe_distance: 10.0)"#,
+    );
+    write(
+        &dir,
+        "scenes/main.escene",
+        r#"(format: 1, uid: "uid://touch_main", nodes: [
+        (name: "World", class: "Node2D", script: "scripts/main.luau"),
+    ])"#,
+    );
+    write(
+        &dir,
+        "scripts/main.luau",
+        "function physics_process(self, dt)\n  \
+           for _, t in ipairs(input.touches()) do\n    \
+             print(\"touch\", t.id, t.phase, t.position.x, t.position.y)\n  \
+           end\n  \
+           if input.pressed(\"flick\") then print(\"flick\") end\n\
+         end\n",
+    );
+    write(
+        &dir,
+        "hands.txt",
+        "2 touch down 100 50\n4 touch drag 140 50 4\n7 touch up\n9 touch tap 2 30 40\n",
+    );
+    let out = editor(&[
+        "play",
+        dir.to_str().unwrap(),
+        "--frames",
+        "11",
+        "--input",
+        dir.join("hands.txt").to_str().unwrap(),
+        "-o",
+        dir.join("out").to_str().unwrap(),
+    ]);
+    let log = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{log}");
+    // Window pixels on an 80×45 canvas twice smaller: halved.
+    let want = "[2] print: touch\t1\tstarted\t50\t25\n\
+                [3] print: touch\t1\theld\t50\t25\n\
+                [4] print: touch\t1\tmoved\t55\t25\n\
+                [5] print: touch\t1\tmoved\t60\t25\n\
+                [5] print: flick\n\
+                [6] print: touch\t1\tmoved\t65\t25\n\
+                [7] print: touch\t1\tended\t70\t25\n\
+                [9] print: touch\t2\tstarted\t15\t20\n\
+                [10] print: touch\t2\tended\t15\t20\n\
+                done: 11 frames, 0 pictures, 0 errors\n";
+    assert!(log.ends_with(want), "{log}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -20,11 +20,14 @@ pub enum BlendMode {
     Add,
     /// Multiplied with it: shade, tinted glass.
     Multiply,
+    /// The inverse of multiply: it only lightens. Mist, lantern haze, a
+    /// soft glow that never burns to white as Add can (v0.4.2).
+    Screen,
 }
 
 impl BlendMode {
     /// The names a scene file uses (`#[export(enum)]`).
-    pub const NAMES: [&'static str; 3] = ["Alpha", "Add", "Multiply"];
+    pub const NAMES: [&'static str; 4] = ["Alpha", "Add", "Multiply", "Screen"];
 }
 
 impl ember_core::VariantValue for BlendMode {
@@ -37,6 +40,7 @@ impl ember_core::VariantValue for BlendMode {
             "Alpha" => Some(Self::Alpha),
             "Add" => Some(Self::Add),
             "Multiply" => Some(Self::Multiply),
+            "Screen" => Some(Self::Screen),
             _ => None,
         }
     }
@@ -374,6 +378,21 @@ fn cast(center: Vec2, radius: f32, a: Vec2, b: Vec2, out: &mut Outlines) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ember_core::VariantValue;
+
+    #[test]
+    fn every_blend_reads_back_from_its_name() {
+        for (i, name) in BlendMode::NAMES.iter().enumerate() {
+            let mode = BlendMode::from_variant(&ember_core::Variant::String((*name).into()))
+                .unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(mode as usize, i);
+            assert_eq!(
+                mode.to_variant(),
+                ember_core::Variant::String((*name).into())
+            );
+        }
+        assert_eq!(BlendMode::NAMES[3], "Screen");
+    }
 
     fn beam(spread: f32, softness: f32) -> Light {
         Light {

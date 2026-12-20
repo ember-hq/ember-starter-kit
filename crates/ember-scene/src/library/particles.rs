@@ -99,7 +99,7 @@ pub struct Particles2D {
     /// moving emitter leaves a trail.
     #[export]
     pub local_coords: bool,
-    #[export(enum = "Alpha,Add,Multiply")]
+    #[export(enum = "Alpha,Add,Multiply,Screen")]
     pub blend: BlendMode,
     /// The shader it is drawn through: a built-in (outline, flash, dissolve,
     /// water, crt) or a project .eshader file. Empty: none.

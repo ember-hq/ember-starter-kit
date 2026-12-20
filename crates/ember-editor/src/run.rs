@@ -445,7 +445,9 @@ fn open_window(title: &str, tree: ember_scene::NodeTree) {
         MacroquadAudio::new(),
         Rect::new(0.0, 0.0, WINDOW_W, WINDOW_H),
     )
-    .with_viewport_following_window();
+    .with_viewport_following_window()
+    // Shortcuts by the letter typed: Cmd+Z on AZERTY too (v0.4.2).
+    .with_typed_keys();
     let window = WindowConfig::new(title, WINDOW_W as i32, WINDOW_H as i32)
         .confirm_close(true)
         .high_dpi(true);

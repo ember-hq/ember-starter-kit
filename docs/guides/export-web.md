@@ -84,7 +84,8 @@ for every field). In a browser:
   fills the page, or the frame itch.io gives it. Use them for itch.io's
   viewport (step 4).
 - **The canvas settings** (`virtual_resolution`, `sharp_pixels`, `fit`,
-  `backdrop`) work as on the desktop.
+  `max_canvas`, `backdrop`) work as on the desktop, and follow the page
+  when it resizes or a phone turns.
 - **`fullscreen: true`** does not apply: the game starts in the page, and
   a script can ask for fullscreen (see
   [What players get](#what-players-get-in-the-browser)).

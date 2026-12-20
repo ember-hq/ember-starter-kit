@@ -94,6 +94,13 @@ An input file has one line per event: frame, then what happens.
   60 click 200 120     move the mouse there and click the left button
   70 type Mila         type the rest of the line
   80 snap              picture this frame
+A finger, as a phone's screen reports it:
+  90 touch down 100 50     finger 1 touches the screen
+  92 touch drag 140 50 8   slides there over 8 frames, still down
+ 100 touch up              lifts
+  also: touch move x y, touch cancel, touch tap x y (one frame),
+  touch hold x y frames. Put an id first for another finger (touch down
+  2 60 50, touch up 2), as two fingers pinch. The mouse does not follow.
 Names: an action of the game, else a key (Space, Left, A, Enter…);
 key:Space, pad:South, mouse:Right and axis:LeftStickLeft name a control.
 # starts a comment.";

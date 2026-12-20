@@ -122,7 +122,7 @@ rest you write in the file with any text editor.
 | `width`, `height` in `window` | Window > Size | The window's size when the game opens. |
 | `resizable` in `window` | Window > Resizable | Whether players can resize the window. |
 | `fullscreen` in `window` | Window > Open fullscreen | The game opens fullscreen. |
-| `virtual_resolution`, `sharp_pixels`, `fit`, `backdrop` in `window` | the Canvas card | How the game's picture fits a window of any size. |
+| `virtual_resolution`, `sharp_pixels`, `fit`, `max_canvas`, `backdrop` in `window` | the Canvas card | How the game's picture fits a window of any size. `fit: Wider`, `Taller` or `Both` show more of the game in a window of another shape; `max_canvas: Some((830, 1280))` (Grow up to) stops that growth, and past it the window shows the `backdrop`. |
 | `dev_console: true` | (file only) | The dev console in the export (off by default). |
 | `export: (leave_out: [...])` | (file only) | Files that stay home: see [What comes out](#what-comes-out). |
 

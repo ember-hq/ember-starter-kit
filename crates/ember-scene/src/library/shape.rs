@@ -73,7 +73,7 @@ pub struct Shape2D {
     /// The shape's colour.
     #[export]
     pub color: Color,
-    #[export(enum = "Alpha,Add,Multiply")]
+    #[export(enum = "Alpha,Add,Multiply,Screen")]
     pub blend: BlendMode,
     /// The shader it is drawn through: a built-in (outline, flash, dissolve,
     /// water, crt) or a project .eshader file. Empty: none.

@@ -200,6 +200,12 @@ pub const ENTRIES: &[Entry] = &[
     ),
     table(
         "input",
+        "to_world",
+        "input.to_world(point) → vector",
+        "A point in screen units, like a finger's `position`, in world units through the camera: `pointer_world()` for any point.",
+    ),
+    table(
+        "input",
         "pasted",
         "input.pasted() → string?",
         "The text the player pasted this frame (Cmd or Ctrl+V, or the browser's paste), or `nil`. A focused text field takes it on its own.",

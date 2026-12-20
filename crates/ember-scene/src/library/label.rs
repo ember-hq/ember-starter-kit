@@ -38,11 +38,13 @@ impl VariantValue for TextAlign {
     }
 }
 
-/// One line of text drawn in the world, through its `transform` (it
-/// moves, turns and scales with its parent; for screen-space text use
-/// the UI's `Label`). The origin is the top of the line: its left end,
-/// middle or right end by `align`. Labels at the same height share a
-/// baseline, whatever their letters.
+/// Text drawn in the world, through its `transform` (it moves, turns
+/// and scales with its parent; for screen-space text use the UI's
+/// `Label`). The origin is the top of the first line: its left end,
+/// middle or right end by `align`, and every line lines up the same way.
+/// Labels at the same height share a baseline, whatever their letters.
+/// A line break (`\n`) starts a new line; a `wrap_width` also breaks
+/// lines at spaces (v0.4.2).
 ///
 /// `font` is an asset path (`.ttf` / `.otf`) loaded in `ready` through
 /// the loop's `AssetServer`; empty uses the renderer's default font.
@@ -53,9 +55,16 @@ pub struct Label2D {
     name: String,
     #[transform]
     pub transform: Transform2D,
-    /// The line of text it draws.
+    /// The text it draws. A line break starts a new line.
     #[export]
     pub text: String,
+    /// Lines wider than this break at a space, in pixels. 0: lines break
+    /// only where the text has a line break.
+    #[export]
+    pub wrap_width: f32,
+    /// How far apart lines are, times the font size.
+    #[export]
+    pub line_spacing: f32,
     /// The font file it uses (.ttf or .otf, from the project). Empty: the
     /// default font.
     #[export]
@@ -95,6 +104,8 @@ impl Default for Label2D {
             name: "Label2D".into(),
             transform: Transform2D::IDENTITY,
             text: String::new(),
+            wrap_width: 0.0,
+            line_spacing: 1.25,
             font: String::new(),
             font_size: 16.0,
             align: TextAlign::Left,
@@ -143,7 +154,47 @@ impl Label2D {
         self.font_id
     }
 
-    /// The text's box in the label's own space, from `metrics`.
+    /// Lines wider than `width` break at spaces.
+    pub fn wrapped(mut self, width: f32) -> Self {
+        self.wrap_width = width;
+        self
+    }
+
+    /// The lines it draws: the text's lines, each broken at spaces where
+    /// it is wider than `wrap_width` by `width` (a word wider than that
+    /// keeps a line of its own).
+    pub fn lines(&self, width: impl Fn(&str) -> f32) -> Vec<String> {
+        let mut lines = Vec::new();
+        for paragraph in self.text.split('\n') {
+            let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
+            if self.wrap_width <= 0.0 {
+                lines.push(paragraph.to_string());
+                continue;
+            }
+            let mut line = String::new();
+            for word in paragraph.split(' ').filter(|w| !w.is_empty()) {
+                if line.is_empty() {
+                    line.push_str(word);
+                    continue;
+                }
+                let longer = format!("{line} {word}");
+                if width(&longer) > self.wrap_width {
+                    lines.push(std::mem::replace(&mut line, word.to_string()));
+                } else {
+                    line = longer;
+                }
+            }
+            lines.push(line);
+        }
+        lines
+    }
+
+    /// From one line's top to the next's.
+    pub fn line_step(&self) -> f32 {
+        self.font_size * self.line_spacing.max(0.0)
+    }
+
+    /// One line's box in the label's own space, from `metrics`.
     pub fn local_rect(&self, metrics: TextMetrics) -> Rect {
         let x = match self.align {
             TextAlign::Left => 0.0,
@@ -170,6 +221,11 @@ impl Node for Label2D {
 
     fn process(&mut self, _dt: f32, ctx: &mut NodeContext) {
         self.material_slot.sync(ctx, &self.name, &self.material);
+    }
+
+    /// A `font` a script set loads before the frame is drawn.
+    fn catch_up(&mut self, ctx: &mut NodeContext) {
+        self.ready(ctx);
     }
 
     fn z(&self) -> f32 {
@@ -207,15 +263,21 @@ impl Node for Label2D {
             return;
         }
         let r = ctx.render();
-        let metrics = r.measure_line(self.font_id, &self.text, self.font_size);
-        let rect = self.local_rect(metrics);
-        // `draw_text` takes the baseline, `offset_y` below the top.
-        let baseline = Vec2::new(rect.x, rect.y + metrics.offset_y);
-        match self.font_id {
-            Some(font) => {
-                r.draw_text_with_font(font, &self.text, baseline, self.font_size, self.color)
+        let (font, size) = (self.font_id, self.font_size);
+        let lines = self.lines(|s| r.measure_line(font, s, size).width);
+        for (i, line) in lines.iter().enumerate() {
+            if line.is_empty() {
+                continue;
             }
-            None => r.draw_text(&self.text, baseline, self.font_size, self.color),
+            let metrics = r.measure_line(font, line, size);
+            let rect = self.local_rect(metrics);
+            // `draw_text` takes the baseline, `offset_y` below the top.
+            let top = i as f32 * self.line_step();
+            let baseline = Vec2::new(rect.x, top + metrics.offset_y);
+            match font {
+                Some(font) => r.draw_text_with_font(font, line, baseline, size, self.color),
+                None => r.draw_text(line, baseline, size, self.color),
+            }
         }
     }
 }

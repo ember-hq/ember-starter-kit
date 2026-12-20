@@ -8,7 +8,7 @@
 //! | `Bool` | `true` / `false` |
 //! | `Int` | `42` |
 //! | `Float` | `1.5` (an integer is fine) |
-//! | `String` | anything |
+//! | `String` | anything; `\n` is a line break (a `Label2D`'s lines) |
 //! | `Vec2` | `64, 64` |
 //! | `Color` | `r, g, b, a` in 0–1 (`a` optional) |
 //! | point list (`Array` of `Vec2`) | `x, y; x, y; …` (empty: none) |
@@ -24,7 +24,8 @@ pub fn format(v: &Variant) -> String {
         Variant::Bool(b) => b.to_string(),
         Variant::Int(i) => i.to_string(),
         Variant::Float(f) => num(f.to_string()),
-        Variant::String(s) | Variant::ObjectRef(s) => s.clone(),
+        Variant::String(s) => s.replace('\n', "\\n"),
+        Variant::ObjectRef(s) => s.clone(),
         Variant::Vec2(p) => format!("{}, {}", num(p.x.to_string()), num(p.y.to_string())),
         Variant::Color(c) => [c.r, c.g, c.b, c.a]
             .iter()
@@ -76,7 +77,7 @@ pub fn parse_like(current: &Variant, text: &str) -> Result<Variant, &'static str
             .filter(|f| f.is_finite())
             .map(Variant::Float)
             .ok_or("a number"),
-        Variant::String(_) => Ok(Variant::String(text.to_string())),
+        Variant::String(_) => Ok(Variant::String(text.replace("\\n", "\n"))),
         Variant::Vec2(_) => match floats(t).as_deref() {
             Some([x, y]) => Ok(Variant::Vec2(Vec2::new(*x, *y))),
             _ => Err("x, y"),
@@ -158,6 +159,17 @@ pub fn with_component(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_break_reads_and_writes_as_backslash_n() {
+        let text = Variant::String("Tea\nfor two".into());
+        assert_eq!(format(&text), "Tea\\nfor two");
+        assert_eq!(
+            parse_like(&text, "Hot\\ntea"),
+            Ok(Variant::String("Hot\ntea".into()))
+        );
+        assert_eq!(parse_like(&text, &format(&text)), Ok(text));
+    }
 
     #[test]
     fn components_edit_one_part_at_a_time() {

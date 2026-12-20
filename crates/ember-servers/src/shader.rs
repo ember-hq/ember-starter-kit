@@ -521,6 +521,9 @@ vec2 uv_at(vec2 local) {{ return mix(ember_bounds.xy, ember_bounds.zw, local); }
 #ifdef EMBER_MULTIPLY
     c = vec4(mix(vec3(1.0), c.rgb, c.a), 1.0);
 #endif
+#ifdef EMBER_SCREEN
+    c = vec4(c.rgb * c.a, c.a);
+#endif
     gl_FragColor = c;
 }
 ",
@@ -847,6 +850,14 @@ vec4 fragment() {
     return vec4(mix(c.rgb, glow.rgb, k * glow.a), c.a);
 }
 ";
+
+    #[test]
+    fn a_shader_can_lay_its_colour_as_multiply_or_screen() {
+        let code = ShaderCode::parse("shaders/glow.eshader", GLOW).unwrap();
+        let glsl = code.glsl(ShaderTarget::Picture);
+        assert!(glsl.contains("#ifdef EMBER_MULTIPLY"));
+        assert!(glsl.contains("#ifdef EMBER_SCREEN\n    c = vec4(c.rgb * c.a, c.a);"));
+    }
 
     #[test]
     fn parameters_are_read_with_their_defaults_and_comments() {

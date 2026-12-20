@@ -34,6 +34,10 @@ pub struct SceneLoop<R: RenderingServer, A: AudioServer> {
     quit: bool,
     virtual_resolution: Option<VirtualResolution>,
     fit: CanvasFit,
+    /// The most `fit` grows the canvas to (v0.5).
+    max_canvas: Option<Vec2>,
+    /// Keys renamed by the letters they type (an app's shortcuts).
+    key_layout: Option<ember_input::KeyLayout>,
     sharp_pixels: bool,
     backdrop: Option<String>,
     /// The backdrop, loaded in `init`.
@@ -69,6 +73,8 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
             quit: false,
             virtual_resolution: None,
             fit: CanvasFit::Bars,
+            max_canvas: None,
+            key_layout: None,
             sharp_pixels: false,
             backdrop: None,
             backdrop_texture: None,
@@ -251,6 +257,24 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
         self
     }
 
+    /// Name keys by the letters they type on the player's keyboard, not
+    /// by where they sit: an app's shortcuts (Cmd+Z is the key that types
+    /// `z`, on AZERTY too). Games keep physical keys. The physical ones
+    /// stay in `Input::physical` (v0.4.2).
+    pub fn with_typed_keys(mut self) -> Self {
+        self.key_layout = Some(ember_input::KeyLayout::new());
+        self
+    }
+
+    /// The most `fit` grows the canvas to, `(width, height)`: past it
+    /// the window shows bars, or the backdrop (v0.5). A side under the
+    /// virtual resolution's counts as that side.
+    pub fn with_max_canvas(mut self, max: Option<(f32, f32)>) -> Self {
+        self.max_canvas = max.map(|(w, h)| Vec2::new(w, h));
+        self.fit_canvas();
+        self
+    }
+
     /// Draw the canvas at one pixel per unit, then grow it with every
     /// pixel sharp: pixel art (v0.4 L1). Only with a virtual resolution;
     /// a backend without off-screen pictures draws as before.
@@ -269,9 +293,11 @@ impl<R: RenderingServer, A: AudioServer> SceneLoop<R, A> {
     /// The canvas drawn now: the virtual resolution, grown as `fit` says.
     fn canvas_size(&self) -> Option<Vec2> {
         let size = self.virtual_resolution?.size;
-        let (w, h) = self
-            .fit
-            .canvas((size.x, size.y), (self.window.x, self.window.y));
+        let (w, h) = self.fit.canvas_within(
+            (size.x, size.y),
+            (self.window.x, self.window.y),
+            self.max_canvas.map(|m| (m.x, m.y)),
+        );
         Some(Vec2::new(w, h))
     }
 
@@ -483,6 +509,9 @@ impl<R: RenderingServer, A: AudioServer> InputSink for SceneLoop<R, A> {
     /// map, `input.actions` is filled (swipe distances are therefore in
     /// canvas units).
     fn set_input(&mut self, mut input: Input) {
+        if let Some(layout) = &mut self.key_layout {
+            layout.apply(&mut input);
+        }
         // The dev console takes its keys first (D2): none reach the game.
         let lines = match self.dev_console.as_mut() {
             Some(console) => console.take_input(&mut input),

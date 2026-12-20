@@ -25,7 +25,10 @@ use ember_assets::project::{DirSource, PROJECT_FILE, Project, ProjectSource};
 use ember_core::main_loop::FIXED_DT;
 use ember_core::math::Rect;
 use ember_core::{ClassDB, FrameStepper, Image, MainLoop, PlatformRequest};
-use ember_input::{ActionMap, GamepadAxis, GamepadButton, Input, InputSink, Key, MouseButton};
+use ember_input::{
+    ActionMap, GamepadAxis, GamepadButton, Input, InputSink, Key, MouseButton, TouchPhase,
+    TouchPoint,
+};
 use ember_render_macroquad::MacroquadRenderer;
 use ember_scene::{NodeTree, PackedScene, SceneLoop, attach_resources};
 use ember_servers::MockAudio;
@@ -188,7 +191,16 @@ fn size(text: &str) -> Result<(u32, u32), String> {
 /// 60  click 200 120       # move there and click the left button
 /// 70  type Mila           # type text (the rest of the line)
 /// 80  snap                # take a picture of this frame
+/// 90  touch down 100 50   # finger 1 touches x 100, y 50
+/// 92  touch drag 140 50 8 # slides there over 8 frames (92 to 99)
+/// 100 touch up            # lifts it
 /// ```
+///
+/// `touch` moves fingers, as a phone's screen reports them:
+/// `touch down|move [id] x y`, `touch drag [id] x y frames`,
+/// `touch up|cancel [id]`, `touch tap [id] x y` (down for one frame) and
+/// `touch hold [id] x y frames`. The id tells fingers apart (1 when left
+/// out), so two can pinch. The mouse does not follow a finger.
 ///
 /// A name is one of the game's actions (from its action map; the
 /// action's first binding is held), else a key (`Space`, `Left`, `A`,
@@ -226,6 +238,28 @@ pub enum InputEvent {
     Type(String),
     /// Take a picture of this frame.
     Snap,
+    /// Move finger `id` ([`TouchStep`]).
+    Touch(u64, TouchStep),
+}
+
+/// What a `touch` line does to its finger. Points are in picture pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TouchStep {
+    /// The finger touches the screen here.
+    Down(Vec2),
+    /// It moves here, still down.
+    Move(Vec2),
+    /// It slides here in a straight line over this many frames, arriving
+    /// on the last.
+    Drag(Vec2, u32),
+    /// It lifts where it is.
+    Up,
+    /// The system stops following it (as for an incoming call).
+    Cancel,
+    /// Down here on this frame, up on the next.
+    Tap(Vec2),
+    /// Down here for this many frames.
+    Hold(Vec2, u32),
 }
 
 impl InputScript {
@@ -261,7 +295,8 @@ impl InputScript {
             }
         };
         let verb = parts.next().ok_or(
-            "what happens on that frame? (press, release, tap, hold, mouse, click, type, snap)",
+            "what happens on that frame? (press, release, tap, hold, mouse, click, type, snap, \
+             touch)",
         )?;
         let args: Vec<&str> = parts.collect();
         let one_name = |verb: &str| match args[..] {
@@ -308,15 +343,20 @@ impl InputScript {
             }
             "snap" if args.is_empty() => InputEvent::Snap,
             "snap" => return Err("`snap` takes nothing: it pictures its frame".into()),
+            "touch" => {
+                let (id, step) = parse_touch(&args)?;
+                InputEvent::Touch(id, step)
+            }
             other => {
                 let verbs = [
-                    "press", "release", "tap", "hold", "mouse", "click", "type", "snap",
+                    "press", "release", "tap", "hold", "mouse", "click", "type", "snap", "touch",
                 ];
                 let hint = crate::scripting::nearest(other, verbs)
                     .map(|v| format!(" (did you mean `{v}`?)"))
                     .unwrap_or_default();
                 return Err(format!(
-                    "unknown `{other}`{hint}: press, release, tap, hold, mouse, click, type or snap"
+                    "unknown `{other}`{hint}: press, release, tap, hold, mouse, click, type, snap \
+                     or touch"
                 ));
             }
         };
@@ -336,6 +376,97 @@ impl InputScript {
             .map(|l| l.frame)
             .collect()
     }
+}
+
+/// A `touch` line's words after `touch`: its finger and what it does.
+fn parse_touch(args: &[&str]) -> Result<(u64, TouchStep), String> {
+    const FORMS: &str = "touch down|move [id] x y, touch drag [id] x y frames, touch up|cancel \
+                         [id], touch tap [id] x y or touch hold [id] x y frames";
+    let Some((&what, rest)) = args.split_first() else {
+        return Err(format!("`touch` takes what the finger does: {FORMS}"));
+    };
+    let numbers: Vec<f32> = rest
+        .iter()
+        .map(|a| a.parse::<f32>().ok().filter(|n| n.is_finite()))
+        .collect::<Option<_>>()
+        .ok_or_else(|| format!("`touch {what}` takes numbers: {FORMS}"))?;
+    let id = |n: f32| -> Result<u64, String> {
+        if n >= 1.0 && n.fract() == 0.0 && n <= 1e6 {
+            Ok(n as u64)
+        } else {
+            Err(format!("`{n}`: a finger's id is a whole number from 1"))
+        }
+    };
+    let frames = |n: f32| -> Result<u32, String> {
+        if n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f32 {
+            Ok(n as u32)
+        } else {
+            Err(format!("`touch {what}`: {n} frames? 1 frame or more"))
+        }
+    };
+    // (id, x, y) with the id left out or given.
+    let at = |nums: &[f32]| -> Result<Option<(u64, Vec2)>, String> {
+        match *nums {
+            [x, y] => Ok(Some((1, Vec2::new(x, y)))),
+            [i, x, y] => Ok(Some((id(i)?, Vec2::new(x, y)))),
+            _ => Ok(None),
+        }
+    };
+    let wrong = |form: &str| {
+        format!(
+            "`touch {what}` takes {form} (`touch {what} {}`)",
+            match what {
+                "drag" | "hold" => "160 90 10",
+                "up" | "cancel" => "2",
+                _ => "160 90",
+            }
+        )
+    };
+    let (finger, step) = match what {
+        "down" | "move" | "tap" => {
+            let (finger, point) = at(&numbers)?.ok_or_else(|| wrong("[id] x y"))?;
+            let step = match what {
+                "down" => TouchStep::Down(point),
+                "move" => TouchStep::Move(point),
+                _ => TouchStep::Tap(point),
+            };
+            (finger, step)
+        }
+        "drag" | "hold" => {
+            let Some((&last, head)) = numbers.split_last() else {
+                return Err(wrong("[id] x y frames"));
+            };
+            let (finger, point) = at(head)?.ok_or_else(|| wrong("[id] x y frames"))?;
+            let n = frames(last)?;
+            let step = if what == "drag" {
+                TouchStep::Drag(point, n)
+            } else {
+                TouchStep::Hold(point, n)
+            };
+            (finger, step)
+        }
+        "up" | "cancel" => {
+            let finger = match *numbers {
+                [] => 1,
+                [i] => id(i)?,
+                _ => return Err(wrong("at most a finger's id")),
+            };
+            let step = if what == "up" {
+                TouchStep::Up
+            } else {
+                TouchStep::Cancel
+            };
+            (finger, step)
+        }
+        other => {
+            let words = ["down", "move", "drag", "up", "cancel", "tap", "hold"];
+            let hint = crate::scripting::nearest(other, words)
+                .map(|v| format!(" (did you mean `{v}`?)"))
+                .unwrap_or_default();
+            return Err(format!("`touch {other}`{hint}: {FORMS}"));
+        }
+    };
+    Ok((finger, step))
 }
 
 /// A control the player holds: what an input line's name comes to.
@@ -374,7 +505,10 @@ impl Control {
                 .or_else(|| action.mouse.first().map(|b| Self::Mouse(*b)))
                 .or_else(|| action.axes.first().map(|a| Self::Axis(*a)))
                 .ok_or_else(|| {
-                    format!("`{name}` is bound to swipes only, which an input file cannot make")
+                    format!(
+                        "`{name}` is bound to swipes only: swipe with a finger instead \
+                         (`touch down 100 50`, `touch drag 160 50 6`, `touch up`)"
+                    )
                 });
         }
         if let Some(key) = enum_named::<Key>(name) {
@@ -418,6 +552,25 @@ enum Change {
     Up(Control),
     MouseTo(Vec2),
     Type(String),
+    Finger(u64, FingerChange),
+}
+
+/// What happens to one finger on a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FingerChange {
+    Down(Vec2),
+    To(Vec2),
+    /// Slide to here over this many frames, from where it is then.
+    Glide(Vec2, u32),
+    Up,
+    Cancel,
+}
+
+/// A finger on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Finger {
+    id: u64,
+    at: Vec2,
 }
 
 /// An input file with its names found: each frame's [`Input`].
@@ -427,6 +580,8 @@ pub struct Hands {
     /// Held now, oldest first.
     held: Vec<Control>,
     mouse: Vec2,
+    /// Fingers down now, first down first.
+    fingers: Vec<Finger>,
 }
 
 impl Hands {
@@ -435,6 +590,8 @@ impl Hands {
     pub fn new(script: &InputScript, map: Option<&ActionMap>) -> Result<Self, String> {
         let mut changes: BTreeMap<u32, Vec<Change>> = BTreeMap::new();
         let mut add = |frame: u32, change: Change| changes.entry(frame).or_default().push(change);
+        // (frame, order, line, finger, change): to check the fingers.
+        let mut fingers: Vec<(u32, usize, usize, u64, FingerChange)> = Vec::new();
         let named = |line: &InputLine, name: &str| {
             Control::named(name, map).map_err(|e| format!("line {}: {e}", line.line))
         };
@@ -462,8 +619,31 @@ impl Hands {
                 }
                 InputEvent::Type(text) => add(f, Change::Type(text.clone())),
                 InputEvent::Snap => {}
+                InputEvent::Touch(id, step) => {
+                    let id = *id;
+                    let mut finger = |frame: u32, change: FingerChange| {
+                        add(frame, Change::Finger(id, change));
+                        fingers.push((frame, fingers.len(), line.line, id, change));
+                    };
+                    match *step {
+                        TouchStep::Down(at) => finger(f, FingerChange::Down(at)),
+                        TouchStep::Move(at) => finger(f, FingerChange::To(at)),
+                        TouchStep::Drag(at, n) => finger(f, FingerChange::Glide(at, n)),
+                        TouchStep::Up => finger(f, FingerChange::Up),
+                        TouchStep::Cancel => finger(f, FingerChange::Cancel),
+                        TouchStep::Tap(at) => {
+                            finger(f, FingerChange::Down(at));
+                            finger(f + 1, FingerChange::Up);
+                        }
+                        TouchStep::Hold(at, n) => {
+                            finger(f, FingerChange::Down(at));
+                            finger(f.saturating_add(n), FingerChange::Up);
+                        }
+                    }
+                }
             }
         }
+        check_fingers(fingers)?;
         Ok(Self {
             changes,
             ..Self::default()
@@ -476,8 +656,55 @@ impl Hands {
         let mut input = Input::default();
         let mut pressed = Vec::new();
         let mut released = Vec::new();
-        for change in self.changes.get(&frame).into_iter().flatten() {
+        let mut touched: Vec<u64> = Vec::new();
+        let mut moved: Vec<u64> = Vec::new();
+        let mut lifted: Vec<TouchPoint> = Vec::new();
+        let now = self.changes.get(&frame).cloned().unwrap_or_default();
+        for change in &now {
             match change {
+                Change::Finger(id, step) => {
+                    let id = *id;
+                    let index = self.fingers.iter().position(|f| f.id == id);
+                    match (*step, index) {
+                        (FingerChange::Down(at), None) => {
+                            self.fingers.push(Finger { id, at });
+                            touched.push(id);
+                        }
+                        (FingerChange::To(at), Some(i)) => {
+                            if self.fingers[i].at != at {
+                                self.fingers[i].at = at;
+                                moved.push(id);
+                            }
+                        }
+                        (FingerChange::Glide(to, n), Some(i)) => {
+                            let from = self.fingers[i].at;
+                            let step = |k: u32| from + (to - from) * (k as f32 / n as f32);
+                            for k in 2..=n {
+                                // Ahead of that frame's own lines, so a
+                                // finger lifted on the last one lands first.
+                                self.changes
+                                    .entry(frame + k - 1)
+                                    .or_default()
+                                    .insert(0, Change::Finger(id, FingerChange::To(step(k))));
+                            }
+                            if self.fingers[i].at != step(1) {
+                                self.fingers[i].at = step(1);
+                                moved.push(id);
+                            }
+                        }
+                        (FingerChange::Up | FingerChange::Cancel, Some(i)) => {
+                            let gone = self.fingers.remove(i);
+                            let phase = if *step == FingerChange::Up {
+                                TouchPhase::Ended
+                            } else {
+                                TouchPhase::Cancelled
+                            };
+                            lifted.push(TouchPoint::new(id, gone.at, phase));
+                        }
+                        // `Hands::new` checked the lines: none is left.
+                        _ => {}
+                    }
+                }
                 Change::Down(c) => {
                     if !self.held.contains(c) {
                         self.held.push(*c);
@@ -495,6 +722,21 @@ impl Hands {
             }
         }
         input.mouse_pos = self.mouse;
+        input.touch_points = self
+            .fingers
+            .iter()
+            .map(|f| {
+                let phase = if touched.contains(&f.id) {
+                    TouchPhase::Started
+                } else if moved.contains(&f.id) {
+                    TouchPhase::Moved
+                } else {
+                    TouchPhase::Stationary
+                };
+                TouchPoint::new(f.id, f.at, phase)
+            })
+            .chain(lifted)
+            .collect();
         for c in &self.held {
             match c {
                 Control::Key(k) => input.keys_down.push(*k),
@@ -521,6 +763,46 @@ impl Hands {
         }
         input
     }
+}
+
+/// Every `touch` line makes sense in frame order: a finger touches
+/// before it moves or lifts, is not put down twice, and does not lift on
+/// the frame it touched (no frame would see it down). An error names the
+/// line.
+fn check_fingers(mut lines: Vec<(u32, usize, usize, u64, FingerChange)>) -> Result<(), String> {
+    lines.sort_by_key(|&(frame, order, ..)| (frame, order));
+    // Finger id → the frame it touched.
+    let mut down: BTreeMap<u64, u32> = BTreeMap::new();
+    for (frame, _, line, id, change) in lines {
+        let fail = |what: String| Err(format!("line {line}: finger {id} {what}"));
+        match (change, down.get(&id).copied()) {
+            (FingerChange::Down(_), None) => {
+                down.insert(id, frame);
+            }
+            (FingerChange::Down(_), Some(since)) => {
+                return fail(format!(
+                    "is already down (since frame {since}): lift it first (`touch up {id}`), or \
+                     use another id for a second finger"
+                ));
+            }
+            (_, None) => {
+                return fail(format!(
+                    "is not down on frame {frame}: touch first (`touch down {id} x y`)"
+                ));
+            }
+            (FingerChange::Up | FingerChange::Cancel, Some(since)) if since == frame => {
+                return fail(format!(
+                    "lifts on frame {frame}, the frame it touched: lift it a frame later, or use \
+                     `touch tap`"
+                ));
+            }
+            (FingerChange::Up | FingerChange::Cancel, Some(_)) => {
+                down.remove(&id);
+            }
+            (FingerChange::To(_) | FingerChange::Glide(..), Some(_)) => {}
+        }
+    }
+    Ok(())
 }
 
 /// `which`: 0 pressed, 1 down, 2 released.
@@ -866,6 +1148,7 @@ impl Session {
         game = if window.virtual_resolution.is_some() {
             game.with_virtual_resolution(vw, vh)
                 .with_canvas_fit(window.fit)
+                .with_max_canvas(window.max_canvas.map(|(x, y)| (x as f32, y as f32)))
                 .with_sharp_pixels(window.sharp_pixels)
                 .with_backdrop(window.backdrop.as_deref())
         } else {

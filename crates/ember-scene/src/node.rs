@@ -58,7 +58,7 @@ pub fn common_property_doc(key: &str) -> &'static str {
         }
         "blend" => {
             "How it mixes with what is under it: Alpha lays it over, Add makes it \
-             glow, Multiply darkens."
+             glow, Multiply darkens, Screen lightens softly."
         }
         "collision_layer" => {
             "The layers it is on, as bits: 1 is layer 1, 2 is layer 2, 4 is layer 3, \
@@ -243,6 +243,10 @@ pub trait Node: Object + NodeName {
     fn ready(&mut self, _ctx: &mut NodeContext) {}
     fn process(&mut self, _dt: f32, _ctx: &mut NodeContext) {}
     fn physics_process(&mut self, _fixed_dt: f32, _ctx: &mut NodeContext) {}
+    /// A script set one of this node's properties during the pass
+    /// (`node.texture = ...`): catch up now, so the frame drawn next
+    /// shows it, rather than at this node's next `process`.
+    fn catch_up(&mut self, _ctx: &mut NodeContext) {}
     fn draw(&self, _ctx: &mut DrawContext) {}
     /// Runs after this node's children have drawn (and only when `draw`
     /// ran, i.e. the node is visible). The server's z is reset to `z()`

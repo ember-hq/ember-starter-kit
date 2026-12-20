@@ -333,10 +333,19 @@ fn a_clean_dialog_closes_on_escape_and_the_footer_counts_changes() {
     );
     assert_eq!(footer(&e), "3 changes not saved yet");
     // Back as read: Escape closes at once.
-    click(&mut e, f.fullscreen);
     set(&mut e, f.name, "Tester");
+    // The first row of shapes sits a card higher.
+    let sc = e.tree.get_as_mut::<ScrollContainer>(scroll).unwrap();
+    sc.set_scroll(sc.scroll() - 120.0);
+    settle(&mut e);
     let bars = settings(&e).fields.fits[0];
     click(&mut e, bars);
+    e.tree
+        .get_as_mut::<ScrollContainer>(scroll)
+        .unwrap()
+        .set_scroll(0.0);
+    settle(&mut e);
+    click(&mut e, f.fullscreen);
     assert_eq!(footer(&e), "No changes yet");
     press(&mut e, key(Key::Escape));
     assert!(!settings(&e).is_open(&e.tree));
@@ -597,4 +606,53 @@ fn the_cross_closes_project_settings() {
     assert!(r.x + r.w > card.x + card.w - PAGE_PAD, "{r:?} in {card:?}");
     click(&mut e, close);
     assert!(!settings(&e).is_open(&e.tree));
+}
+
+#[test]
+fn the_canvas_growth_limit_saves_and_clears() {
+    let (mut e, dir) = editor();
+    open_settings(&mut e);
+    let f = settings(&e).fields;
+    let save = settings(&e).save;
+    set(&mut e, f.max_w, "830");
+    click(&mut e, save);
+    assert!(settings(&e).is_open(&e.tree), "a width alone is refused");
+    assert!(
+        app(&e)
+            .settings
+            .as_ref()
+            .unwrap()
+            .note
+            .contains("Grow up to, height"),
+        "{:?}",
+        app(&e).settings
+    );
+    set(&mut e, f.max_h, "1280");
+    click(&mut e, save);
+    assert!(!settings(&e).is_open(&e.tree), "{:?}", app(&e).settings);
+    let written = std::fs::read_to_string(dir.join("game.eproject")).unwrap();
+    assert_eq!(
+        ember_assets::project::Project::from_ron(&written)
+            .unwrap()
+            .window
+            .max_canvas,
+        Some((830, 1280)),
+        "{written}"
+    );
+
+    open_settings(&mut e);
+    let text = |e: &Editor, id| e.tree.get_as::<TextInput>(id).unwrap().text().to_string();
+    assert_eq!(text(&e, f.max_w), "830", "opens on the saved limit");
+    set(&mut e, f.max_w, "");
+    set(&mut e, f.max_h, "");
+    click(&mut e, save);
+    let written = std::fs::read_to_string(dir.join("game.eproject")).unwrap();
+    assert_eq!(
+        ember_assets::project::Project::from_ron(&written)
+            .unwrap()
+            .window
+            .max_canvas,
+        None,
+        "{written}"
+    );
 }

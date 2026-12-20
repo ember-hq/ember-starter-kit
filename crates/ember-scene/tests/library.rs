@@ -253,6 +253,64 @@ fn labels_at_the_same_height_share_a_baseline() {
     assert_eq!(baselines, [baselines[0]; 3]);
 }
 
+fn texts_drawn(h: &Harness) -> Vec<(String, Vec2)> {
+    h.render
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            RecordedCall::DrawText { text, pos, .. } => Some((text.clone(), *pos)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_line_break_starts_a_new_line_each_aligned_on_the_origin() {
+    let mut h = Harness::new();
+    let mut label = Label2D::new("Tea\nfor two").aligned(TextAlign::Center);
+    label.font_size = 20.0;
+    let wide = h.render.measure_text("for two", 20.0).width;
+    let tree = NodeTree::with_root(label);
+    tree.draw(&mut ember_scene::DrawContext::new(&mut h.render));
+    let drawn = texts_drawn(&h);
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    assert_eq!(drawn[0].0, "Tea");
+    assert_eq!(drawn[1].0, "for two");
+    assert!(
+        (drawn[1].1.x + wide / 2.0).abs() < 1e-3,
+        "centred: {drawn:?}"
+    );
+    assert!(
+        (drawn[1].1.y - drawn[0].1.y - 25.0).abs() < 1e-3,
+        "1.25 times the font size apart: {drawn:?}"
+    );
+}
+
+#[test]
+fn a_wrap_width_breaks_lines_at_spaces() {
+    let mut h = Harness::new();
+    let word = h.render.measure_text("kettle", 16.0).width;
+    let label = Label2D::new("kettle kettle kettle\n\nmoon").wrapped(word * 2.5);
+    let lines = label.lines(|s| h.render.measure_text(s, 16.0).width);
+    assert_eq!(lines, ["kettle kettle", "kettle", "", "moon"]);
+    let narrow = Label2D::new("longword yes").wrapped(1.0);
+    assert_eq!(
+        narrow.lines(|s| s.len() as f32 * 10.0),
+        ["longword", "yes"],
+        "a word wider than the wrap keeps a line of its own"
+    );
+    let off = Label2D::new("a b c");
+    assert_eq!(off.lines(|_| 1e9), ["a b c"], "0: no wrapping");
+    let tree = NodeTree::with_root(label);
+    tree.draw(&mut ember_scene::DrawContext::new(&mut h.render));
+    let drawn = texts_drawn(&h);
+    assert_eq!(drawn.len(), 3, "the empty line draws nothing: {drawn:?}");
+    assert!(
+        (drawn[2].1.y - drawn[0].1.y - 3.0 * 20.0).abs() < 1e-3,
+        "{drawn:?}"
+    );
+}
+
 // --- Timer ----------------------------------------------------------
 
 #[test]
@@ -396,6 +454,29 @@ fn the_pointer_is_read_through_the_view() {
         seen.lock().unwrap().unwrap(),
         Vec2::new(500.0, 300.0)
     ));
+}
+
+#[test]
+fn any_screen_point_is_read_through_the_view() {
+    let mut game = run(followed(Vec2::new(500.0, 300.0), Camera2D::new()));
+    game.draw();
+    let seen: Arc<Mutex<Vec<Vec2>>> = Arc::default();
+    let out = seen.clone();
+    let root = game.tree.root().unwrap();
+    let probe = game.tree.insert(common::Script::new("probe", move |ctx| {
+        *out.lock().unwrap() = vec![
+            ctx.to_world(Vec2::new(400.0, 300.0)),
+            ctx.to_world(Vec2::new(0.0, 0.0)),
+            ctx.pointer_world(),
+        ];
+    }));
+    game.tree.attach(probe, root).unwrap();
+    game.input_mut().mouse_pos = Vec2::new(0.0, 0.0);
+    game.process(0.016);
+    let seen = seen.lock().unwrap();
+    assert!(close(seen[0], Vec2::new(500.0, 300.0)), "the centre");
+    assert!(close(seen[1], Vec2::new(100.0, 0.0)), "the corner");
+    assert!(close(seen[2], seen[1]), "pointer_world agrees");
 }
 
 // --- Audio ----------------------------------------------------------

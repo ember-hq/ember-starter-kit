@@ -161,7 +161,7 @@ pub fn write_project(original: &str, before: &Project, after: &Project) -> Strin
 
 fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
     let mut text = original.to_string();
-    let fields: [(&str, String, String, bool); 15] = [
+    let fields: [(&str, String, String, bool); 16] = [
         ("name", ron(&b.name), ron(&a.name), false),
         ("slug", ron(&b.slug), ron(&a.slug), false),
         ("version", ron(&b.version), ron(&a.version), false),
@@ -196,6 +196,12 @@ fn edit_project(original: &str, b: &Project, a: &Project) -> Option<String> {
             true,
         ),
         ("fit", ron(&b.window.fit), ron(&a.window.fit), true),
+        (
+            "max_canvas",
+            ron(&b.window.max_canvas),
+            ron(&a.window.max_canvas),
+            true,
+        ),
         (
             "backdrop",
             ron(&b.window.backdrop),
