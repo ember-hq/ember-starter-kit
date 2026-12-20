@@ -192,6 +192,12 @@ impl CollisionShape2D {
 }
 
 impl Node for CollisionShape2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }
@@ -322,6 +328,12 @@ impl Area2D {
 }
 
 impl Node for Area2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }
@@ -383,6 +395,12 @@ impl StaticBody2D {
 }
 
 impl Node for StaticBody2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }
@@ -518,6 +536,12 @@ impl KinematicBody2D {
 }
 
 impl Node for KinematicBody2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }

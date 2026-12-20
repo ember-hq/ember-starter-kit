@@ -51,6 +51,11 @@ fn trash() -> PathBuf {
 /// A Platformer game in a temp folder, open in the editor; deleted files
 /// go to a temp trash.
 fn editor() -> (Editor, PathBuf, PathBuf) {
+    editor_with(|_| {})
+}
+
+/// [`editor`], `more` adding files to the game before it opens.
+fn editor_with(more: impl FnOnce(&Path)) -> (Editor, PathBuf, PathBuf) {
     let home = temp("game");
     let trash = trash();
     let mut g = NewGame::new(&home);
@@ -58,6 +63,7 @@ fn editor() -> (Editor, PathBuf, PathBuf) {
     g.slug = "dock".into();
     g.template = TEMPLATES.iter().position(|t| t.id == "platformer").unwrap();
     let dir = g.create().unwrap();
+    more(&dir);
     let mut classes = ClassDB::new();
     ember_scene::register_builtin(&mut classes);
     let opened = open_project(&dir, Arc::new(classes)).unwrap();
@@ -583,6 +589,55 @@ fn each_kind_has_its_own_menu() {
     );
     answer(&mut e, "spin");
     assert!(dir.join("tiles/spin.luau").is_file());
+}
+
+/// The rows of a big game have widgets only near the view (v0.5);
+/// scrolling gives the others theirs, and the list is as tall as all.
+#[test]
+fn a_big_list_makes_widgets_only_near_the_view() {
+    let (mut e, _dir, _) = editor_with(|dir| {
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        for i in 0..800 {
+            std::fs::write(data.join(format!("d{i:03}.ron")), "()\n").unwrap();
+        }
+    });
+    show_project(&mut e);
+    let all = rels(&e);
+    assert!(all.len() > 800, "every file is listed: {}", all.len());
+    let (first, last) = (all[0].clone(), all.last().unwrap().clone());
+    assert!(tab(&e).row(&first).is_some());
+    assert!(tab(&e).row(&last).is_none(), "no widgets far below");
+    let list = tab(&e).list;
+    assert!(e.tree.children(list).len() < 200);
+    let scroll = tab(&e).scroll;
+    let height = e.tree.get_as::<VBox>(list).unwrap().rect().h;
+    assert!(height >= all.len() as f32 * 20.0, "as tall as every row");
+    // To the bottom: the last rows get theirs, in view.
+    e.tree
+        .get_as_mut::<ScrollContainer>(scroll)
+        .unwrap()
+        .set_scroll(1.0e6);
+    idle(&mut e);
+    idle(&mut e);
+    let r = row(&e, &last);
+    let view = e.tree.get_as::<ScrollContainer>(scroll).unwrap().rect();
+    let rect = e.tree.get_as::<Panel>(r).unwrap().rect();
+    assert!(
+        rect.y >= view.y - 1.0 && rect.y + rect.h <= view.y + view.h + 1.0,
+        "{rect:?} in {view:?}"
+    );
+    assert!(tab(&e).row(&first).is_none());
+    assert_eq!(rels(&e), all, "the same rows");
+    // And back to the top.
+    e.tree
+        .get_as_mut::<ScrollContainer>(scroll)
+        .unwrap()
+        .set_scroll(0.0);
+    idle(&mut e);
+    idle(&mut e);
+    assert!(tab(&e).row(&first).is_some());
+    assert!(tab(&e).row(&last).is_none());
 }
 
 #[test]

@@ -217,6 +217,9 @@ impl Camera2D {
 }
 
 impl Node for Camera2D {
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn ready(&mut self, ctx: &mut NodeContext) {
         self.center = Some(self.target(ctx));
         self.publish(ctx);

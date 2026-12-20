@@ -9,6 +9,30 @@ use crate::Control;
 use ember_scene::Node;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// A `TypeId` is already a good hash: use its bits as they are. Layout
+/// and input look a node up here several times a frame for every
+/// control, and the default hasher showed in the editor's profile
+/// (v0.5).
+#[derive(Default)]
+struct TypeIdHasher(u64);
+
+impl Hasher for TypeIdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 ^= n;
+    }
+}
 
 type CastRef = for<'a> fn(&'a dyn Node) -> Option<&'a dyn Control>;
 type CastMut = for<'a> fn(&'a mut dyn Node) -> Option<&'a mut dyn Control>;
@@ -31,7 +55,7 @@ fn cast_mut<T: Control>(node: &mut dyn Node) -> Option<&mut dyn Control> {
 
 #[derive(Clone, Default)]
 pub struct ControlRegistry {
-    casts: HashMap<TypeId, Casts>,
+    casts: HashMap<TypeId, Casts, BuildHasherDefault<TypeIdHasher>>,
 }
 
 impl ControlRegistry {

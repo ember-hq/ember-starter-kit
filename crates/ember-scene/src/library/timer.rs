@@ -113,6 +113,9 @@ impl Timer {
 }
 
 impl Node for Timer {
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn ready(&mut self, _ctx: &mut NodeContext) {
         if self.autostart && !self.running {
             self.start();

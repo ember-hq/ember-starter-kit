@@ -122,6 +122,12 @@ impl Path2D {
 }
 
 impl Node for Path2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }
@@ -272,6 +278,9 @@ impl PathFollow2D {
 }
 
 impl Node for PathFollow2D {
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }

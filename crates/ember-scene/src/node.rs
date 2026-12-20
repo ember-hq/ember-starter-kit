@@ -238,6 +238,23 @@ pub trait Node: Object + NodeName {
         None
     }
 
+    /// Whether [`process`](Self::process) does anything. A node that
+    /// says `false` is passed over by the `process` pass, which then
+    /// costs nothing for it (its script, if it has one, still runs).
+    /// Read when the node joins the tree's pass list: the answer must
+    /// not change while the node is in the tree. `true` unless a type
+    /// knows better (v0.5: a big UI is thousands of nodes that never
+    /// process).
+    fn wants_process(&self) -> bool {
+        true
+    }
+
+    /// As [`wants_process`](Self::wants_process), for
+    /// [`physics_process`](Self::physics_process).
+    fn wants_physics_process(&self) -> bool {
+        true
+    }
+
     // --- Lifecycle: all defaulted ---
 
     fn ready(&mut self, _ctx: &mut NodeContext) {}

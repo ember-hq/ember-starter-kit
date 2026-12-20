@@ -50,6 +50,12 @@ impl Darkness2D {
 }
 
 impl Node for Darkness2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn z(&self) -> f32 {
         self.z
     }
@@ -172,6 +178,12 @@ impl Light2D {
 }
 
 impl Node for Light2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }
@@ -251,6 +263,12 @@ impl Occluder2D {
 }
 
 impl Node for Occluder2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }

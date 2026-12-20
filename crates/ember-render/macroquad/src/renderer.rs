@@ -16,7 +16,7 @@
 //! is synchronous on every target, wasm included. A web game embeds its
 //! font (`include_bytes!`) or fetches the bytes itself (ADR-020).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ember_core::math::Rect;
 use ember_core::{Color, Image};
@@ -76,7 +76,30 @@ pub struct MacroquadRenderer {
     /// Open layers (L2), the last on top, and a picture for each depth.
     layers: Vec<Layer>,
     layer_targets: Vec<Target>,
+    /// Text measured before (v0.5): measuring walks each glyph through
+    /// macroquad's font atlas, and a UI measures the same labels every
+    /// frame. Emptied when the fonts change.
+    measured: std::cell::RefCell<Measured>,
+    /// The glyphs in macroquad's font atlases, by font (`None`:
+    /// macroquad's own), size and character, and whether one was added
+    /// since text was last drawn. A new glyph grows the atlas, which
+    /// deletes its texture at once while text already queued this frame
+    /// still points at it: see [`Self::ready_glyphs`].
+    glyphs: std::cell::RefCell<(HashSet<Glyph>, bool)>,
 }
+
+/// Measures by font (`None`: the default), size and the screen's scale
+/// (glyphs are made at it), then by text; and how many there are.
+type Measured = (
+    HashMap<(Option<FontId>, u16, u32), HashMap<String, TextMetrics>>,
+    usize,
+);
+
+/// A glyph in a font atlas: font (`None`: macroquad's own), size, character.
+type Glyph = (Option<FontId>, u16, char);
+
+/// Measures kept at most; past it the memory starts again.
+const MEASURED_MAX: usize = 8192;
 
 /// A layer being drawn on: the size of the surface under it.
 struct Layer {
@@ -116,6 +139,73 @@ struct Inside {
 }
 
 impl MacroquadRenderer {
+    /// What measuring `text` in `font` at `size` gave before, else
+    /// `measure()`'s answer, kept.
+    fn measured_or(
+        &self,
+        font: Option<FontId>,
+        text: &str,
+        size: f32,
+        measure: impl FnOnce() -> TextMetrics,
+    ) -> TextMetrics {
+        let key = (
+            font,
+            size as u16,
+            macroquad::miniquad::window::dpi_scale().to_bits(),
+        );
+        if let Some(m) = self.measured.borrow().0.get(&key).and_then(|t| t.get(text)) {
+            return *m;
+        }
+        let m = measure();
+        let mut memo = self.measured.borrow_mut();
+        if memo.1 >= MEASURED_MAX {
+            *memo = Measured::default();
+        }
+        memo.0.entry(key).or_default().insert(text.to_owned(), m);
+        memo.1 += 1;
+        m
+    }
+
+    /// Before drawing `text`: if a glyph was added to a font atlas since
+    /// text was last drawn, get the atlas ready to grow. Growing makes a
+    /// new atlas texture and deletes the old one at once (macroquad 0.4),
+    /// and two things must not point at the old one then:
+    ///
+    /// - text queued earlier in the frame, which would draw from a
+    ///   deleted texture: it is drawn first;
+    /// - miniquad's note of the texture bound last, which it binds again
+    ///   while making the new one (its `delete_texture` leaves the note,
+    ///   0.4.11): "glBindTexture called with an already deleted texture"
+    ///   on the web. An empty shape, drawn from macroquad's white
+    ///   texture, binds that one instead.
+    fn ready_glyphs(&mut self, font: Option<FontId>, text: &str, size: u16) {
+        self.note_glyphs(font, text, size);
+        let glyphs = self.glyphs.get_mut();
+        if !std::mem::take(&mut glyphs.1) {
+            return;
+        }
+        let font_ref = font.and_then(|id| self.fonts.get(&id));
+        // Measuring adds the glyphs to the atlas; its texture is only
+        // made again when text is next drawn, after the flushes below.
+        measure_text(text, font_ref, size, 1.0);
+        // SAFETY: each only draws macroquad's queue, as `set_camera`
+        // does; nothing else holds the context here.
+        unsafe { get_internal_gl() }.flush();
+        // No area, so no pixel changes, whatever blend or shader is on.
+        draw_rectangle(0.0, 0.0, 0.0, 0.0, BLANK);
+        unsafe { get_internal_gl() }.flush();
+    }
+
+    /// Note `text`'s glyphs in `font` at `size`: macroquad adds the new
+    /// ones to the font's atlas when it measures or draws the text.
+    fn note_glyphs(&self, font: Option<FontId>, text: &str, size: u16) {
+        let mut glyphs = self.glyphs.borrow_mut();
+        let (known, grew) = &mut *glyphs;
+        for c in text.chars() {
+            *grew |= known.insert((font, size, c));
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             viewport: Rect::default(),
@@ -151,6 +241,8 @@ impl MacroquadRenderer {
             shaders: Shaders::default(),
             layers: Vec::new(),
             layer_targets: Vec::new(),
+            measured: Default::default(),
+            glyphs: Default::default(),
             offscreen: None,
         }
     }
@@ -1257,7 +1349,9 @@ impl RenderingServer for MacroquadRenderer {
         self.draws += 1;
         let p = self.text_origin(pos);
         let size = self.draw_cam.length(size);
-        if let Some(font_id) = self.default_font
+        let font_id = self.default_font.filter(|id| self.fonts.contains_key(id));
+        self.ready_glyphs(font_id, text, size as u16);
+        if let Some(font_id) = font_id
             && let Ok(font) = self.font(font_id)
         {
             draw_text_ex(
@@ -1287,6 +1381,10 @@ impl RenderingServer for MacroquadRenderer {
         self.draws += 1;
         let p = self.text_origin(pos);
         let size = self.draw_cam.length(size);
+        if !self.fonts.contains_key(&font) {
+            return;
+        }
+        self.ready_glyphs(Some(font), text, size as u16);
         let Ok(font_ref) = self.font(font) else {
             return;
         };
@@ -1304,30 +1402,40 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn measure_text(&self, text: &str, size: f32) -> TextMetrics {
-        let dims = match self.default_font.and_then(|id| self.fonts.get(&id)) {
-            Some(font) => measure_text(text, Some(font), size as u16, 1.0),
-            None => measure_text(text, None, size as u16, 1.0),
-        };
-        TextMetrics {
-            width: dims.width,
-            height: dims.height,
-            offset_y: dims.offset_y,
-        }
+        self.measured_or(None, text, size, || {
+            let font = self.default_font.filter(|id| self.fonts.contains_key(id));
+            self.note_glyphs(font, text, size as u16);
+            let dims = match self.default_font.and_then(|id| self.fonts.get(&id)) {
+                Some(font) => measure_text(text, Some(font), size as u16, 1.0),
+                None => measure_text(text, None, size as u16, 1.0),
+            };
+            TextMetrics {
+                width: dims.width,
+                height: dims.height,
+                offset_y: dims.offset_y,
+            }
+        })
     }
 
     fn measure_text_with_font(&self, font: FontId, text: &str, size: f32) -> TextMetrics {
         let Ok(font_ref) = self.font(font) else {
             return self.measure_text(text, size);
         };
-        let dims = measure_text(text, Some(font_ref), size as u16, 1.0);
-        TextMetrics {
-            width: dims.width,
-            height: dims.height,
-            offset_y: dims.offset_y,
-        }
+        self.measured_or(Some(font), text, size, || {
+            self.note_glyphs(Some(font), text, size as u16);
+            let dims = measure_text(text, Some(font_ref), size as u16, 1.0);
+            TextMetrics {
+                width: dims.width,
+                height: dims.height,
+                offset_y: dims.offset_y,
+            }
+        })
     }
 
     fn set_default_font(&mut self, font: Option<FontId>) {
+        if font != self.default_font {
+            *self.measured.get_mut() = Measured::default();
+        }
         self.default_font = font;
     }
 
@@ -1371,6 +1479,11 @@ impl RenderingServer for MacroquadRenderer {
     }
 
     fn destroy_font(&mut self, id: FontId) {
+        self.glyphs
+            .get_mut()
+            .0
+            .retain(|(font, _, _)| *font != Some(id));
+        *self.measured.get_mut() = Measured::default();
         self.fonts.remove(&id);
         if self.default_font == Some(id) {
             self.default_font = None;

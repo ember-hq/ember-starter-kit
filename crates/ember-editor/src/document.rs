@@ -337,12 +337,18 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
 }
 
+/// The tree shape and root [`Document::node_ids`] walked at, and what it
+/// found.
+type IdsMemo = ((u64, NodeId), Arc<[NodeId]>);
+
 /// An opened scene: the nodes live in their own [`NodeTree`], built by
 /// `PackedScene::instantiate_tracked` and saved with
 /// `PackedScene::resave`, so ext resources, connections and properties
 /// the nodes do not know come back on save.
 pub struct Document {
     classes: Arc<ClassDB>,
+    /// [`Self::node_ids`] and the tree shape and root it was walked at.
+    ids_memo: std::sync::Mutex<Option<IdsMemo>>,
     /// Where `instance:` paths resolve (ADR-060); `None` for a scene
     /// opened without one (then it may not hold instances).
     assets: Option<AssetServer>,
@@ -365,6 +371,9 @@ pub struct Document {
     /// `cursor` at the last open or save; `None` once that state was
     /// dropped from the stack.
     saved_at: Option<usize>,
+    /// Counts every change to the history (an edit, undo, redo, a
+    /// grouping): see [`Self::revision`].
+    revision: u64,
     /// The brush stroke being painted, recorded on [`Self::end_stroke`].
     stroke: Option<Stroke>,
     /// The file ended with a line break: saving keeps it (a file made
@@ -466,6 +475,8 @@ impl Document {
             history: Vec::new(),
             cursor: 0,
             saved_at: Some(0),
+            revision: 0,
+            ids_memo: Default::default(),
             stroke: None,
             final_newline: false,
             gesture: Vec::new(),
@@ -737,6 +748,13 @@ impl Document {
     }
 
     /// Done commands, oldest first.
+    /// A number that changes with every edit, undo, redo or grouping
+    /// of the history: what the panels compare to know they may be
+    /// stale (v0.5).
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn undo_stack(&self) -> &[Command] {
         &self.history[..self.cursor]
     }
@@ -769,6 +787,7 @@ impl Document {
         }
         self.history.push(cmd);
         self.cursor += 1;
+        self.revision += 1;
     }
 
     /// Where the undo stack stands, for [`Self::group_since`] and
@@ -790,6 +809,7 @@ impl Document {
         let steps: Vec<Command> = self.history.drain(mark..self.cursor).collect();
         self.history.insert(mark, Command::Batch(steps));
         self.cursor = mark + 1;
+        self.revision += 1;
         if self.saved_at.is_some_and(|s| s > mark) {
             self.saved_at = None;
         }
@@ -819,6 +839,7 @@ impl Document {
         }
         self.history[self.cursor - 1].run(&mut self.tree, &mut self.connections, false)?;
         self.cursor -= 1;
+        self.revision += 1;
         Ok(true)
     }
 
@@ -831,6 +852,7 @@ impl Document {
         }
         self.history[self.cursor].run(&mut self.tree, &mut self.connections, true)?;
         self.cursor += 1;
+        self.revision += 1;
         Ok(true)
     }
 
@@ -1576,6 +1598,41 @@ impl Document {
         rows
     }
 
+    /// The nodes [`Self::outline`] lists, in its order, without the
+    /// rest of each row: what the edit view walks every frame (v0.5).
+    pub fn node_ids(&self) -> Arc<[NodeId]> {
+        // Kept until the tree's shape changes: the edit view asks
+        // several times a frame.
+        let key = (self.tree.shape(), self.root);
+        let mut memo = self.ids_memo.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, ids)) = memo.as_ref()
+            && *k == key
+        {
+            return Arc::clone(ids);
+        }
+        let ids: Arc<[NodeId]> = self.walk_ids().into();
+        *memo = Some((key, Arc::clone(&ids)));
+        ids
+    }
+
+    fn walk_ids(&self) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut stack = vec![self.root];
+        while let Some(id) = stack.pop() {
+            if self.tree.get(id).is_none() {
+                continue;
+            }
+            out.push(id);
+            stack.extend(self.tree.children(id).iter().rev().copied());
+        }
+        out
+    }
+
+    /// How many rows [`Self::outline`] has.
+    pub fn node_count(&self) -> usize {
+        self.node_ids().len()
+    }
+
     fn outline_from(&self, id: NodeId, depth: usize, rows: &mut Vec<OutlineRow>) {
         let Some(node) = self.tree.get(id) else {
             return;
@@ -1729,10 +1786,14 @@ impl Document {
             let Some(node) = self.tree.get(id) else {
                 continue;
             };
+            // Cheapest first: most nodes know their bounds (v0.5).
+            if !node.visible() || node.local_bounds().is_some() {
+                continue;
+            }
             let sized = node
                 .get_property("size")
                 .is_some_and(|v| v.as_vec2().is_some());
-            if !node.visible() || sized || node.local_bounds().is_some() {
+            if sized {
                 continue;
             }
             let mut recorder = BoundsRecorder::new(fonts);

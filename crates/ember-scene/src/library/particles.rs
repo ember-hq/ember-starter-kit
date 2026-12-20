@@ -287,6 +287,9 @@ impl Particles2D {
 }
 
 impl Node for Particles2D {
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn material(&self) -> Option<MaterialRef<'_>> {
         Some(MaterialRef {
             name: &self.material,

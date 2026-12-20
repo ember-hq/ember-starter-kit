@@ -143,6 +143,12 @@ impl NodeName for CanvasLayer {
 }
 
 impl Node for CanvasLayer {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn visible(&self) -> bool {
         self.visible
     }

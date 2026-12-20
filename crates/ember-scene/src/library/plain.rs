@@ -26,4 +26,11 @@ impl PlainNode {
     }
 }
 
-impl Node for PlainNode {}
+impl Node for PlainNode {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
+}

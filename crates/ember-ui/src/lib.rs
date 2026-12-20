@@ -107,6 +107,13 @@ macro_rules! control_node {
             fn is_ui(&self) -> bool {
                 true
             }
+            // A control has no `process`: the passes skip it (v0.5).
+            fn wants_process(&self) -> bool {
+                false
+            }
+            fn wants_physics_process(&self) -> bool {
+                false
+            }
             fn ready(&mut self, ctx: &mut $crate::__private::NodeContext) {
                 $crate::Control::control_ready(self, ctx);
             }

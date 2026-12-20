@@ -5,6 +5,21 @@ Notable changes to Ember, newest first. Versions follow
 may change the API. The numbers in brackets are the
 [design decisions](docs/decisions.md) behind each change.
 
+## [0.4.3] — 2026-12-20
+
+A faster editor for big games, and a clean web console. Nothing a 0.4
+game uses has changed.
+
+- **The editor stays fast with big games.** It skips nodes that do
+  nothing each frame, keeps text measures, and makes Scene and Project
+  rows only near the view: on a large game a frame went from about 3 s to
+  under 10 ms. A node type can say it has no `process` with
+  `wants_process`. Debug builds optimise the crates Ember depends on.
+- **No WebGL error when text needs new letters.** Web games showed
+  "glBindTexture called with an already deleted texture" in the console
+  when text used letters or a size not drawn before. Nothing changed on
+  screen; the console is now clean.
+
 ## [0.4.2] — 2026-12-20
 
 Small additions for touch and portrait games, softer light, text on

@@ -289,10 +289,10 @@ fn a_line_break_starts_a_new_line_each_aligned_on_the_origin() {
 #[test]
 fn a_wrap_width_breaks_lines_at_spaces() {
     let mut h = Harness::new();
-    let word = h.render.measure_text("kettle", 16.0).width;
-    let label = Label2D::new("kettle kettle kettle\n\nmoon").wrapped(word * 2.5);
+    let word = h.render.measure_text("lantern", 16.0).width;
+    let label = Label2D::new("lantern lantern lantern\n\nmoon").wrapped(word * 2.5);
     let lines = label.lines(|s| h.render.measure_text(s, 16.0).width);
-    assert_eq!(lines, ["kettle kettle", "kettle", "", "moon"]);
+    assert_eq!(lines, ["lantern lantern", "lantern", "", "moon"]);
     let narrow = Label2D::new("longword yes").wrapped(1.0);
     assert_eq!(
         narrow.lines(|s| s.len() as f32 * 10.0),

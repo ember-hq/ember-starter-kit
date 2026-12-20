@@ -635,6 +635,9 @@ pub struct EditorApp {
     pub gizmo_drag: Option<gizmo::Drag>,
     /// What the pointer is over in the scene view (D7.5b).
     pub gizmo_hover: Option<gizmo::Hover>,
+    /// The last hover worked out, and from what (v0.5): the pointer
+    /// resting on the view does not search every node each frame.
+    hover_memo: Option<(HoverKey, Option<gizmo::Hover>, u32)>,
     /// The pointer shape last asked of the window.
     pub cursor: ember_core::CursorIcon,
     /// How fast the editor draws: slower at rest.
@@ -787,6 +790,7 @@ impl EditorApp {
             also: Vec::new(),
             gizmo_drag: None,
             gizmo_hover: None,
+            hover_memo: None,
             cursor: ember_core::CursorIcon::Default,
             pace: pace::Pace::default(),
             grid: 16.0,
@@ -4264,7 +4268,7 @@ impl EditorApp {
 
     /// The texts the chrome shows: status, selection summary, canvas.
     pub fn chrome_text(&self) -> ChromeText {
-        let nodes = self.doc.outline().len();
+        let nodes = self.doc.node_count();
         let count = if nodes == 1 {
             "1 node".to_string()
         } else {
@@ -5084,12 +5088,34 @@ impl EditorApp {
         }
         let inside = self.layout.preview().contains(at) && !self.covered(tree, panels, at);
         let selection = self.selection();
-        self.gizmo_hover = inside
-            .then(|| {
-                let (doc, mode) = (&self.doc, self.mode);
-                gizmo::hover_at(doc, &selection, mode, self.viewport, &self.layout, at)
-            })
-            .flatten();
+        let key = HoverKey {
+            at,
+            inside,
+            revision: self.doc.revision(),
+            selection: selection.clone(),
+            mode: self.mode,
+            camera,
+            preview: self.layout.preview(),
+        };
+        // Worked out again when anything it reads changes, and at least
+        // every half second (a texture loaded meanwhile).
+        let fresh = match &self.hover_memo {
+            Some((k, hover, age)) if *k == key && *age < HOVER_MEMO_FRAMES => {
+                Some((*hover, age + 1))
+            }
+            _ => None,
+        };
+        let (hover, age) = fresh.unwrap_or_else(|| {
+            let hover = inside
+                .then(|| {
+                    let (doc, mode) = (&self.doc, self.mode);
+                    gizmo::hover_at(doc, &selection, mode, self.viewport, &self.layout, at)
+                })
+                .flatten();
+            (hover, 0)
+        });
+        self.hover_memo = Some((key, hover, age));
+        self.gizmo_hover = hover;
         if !input.mouse_left_pressed || !inside {
             return;
         }
@@ -5754,6 +5780,22 @@ impl Node for EditorApp {
         self.serve_picture(ctx);
     }
 }
+
+/// What the scene view's hover is worked out from (see
+/// `EditorApp::hover_memo`).
+#[derive(Debug, Clone, PartialEq)]
+struct HoverKey {
+    at: Vec2,
+    inside: bool,
+    revision: u64,
+    selection: Vec<NodeId>,
+    mode: gizmo::Mode,
+    camera: ember_servers::Camera2d,
+    preview: Rect,
+}
+
+/// Frames a hover is kept while nothing it reads changes.
+const HOVER_MEMO_FRAMES: u32 = 30;
 
 /// The canvas a game sees in the editor: its viewport, or the preview
 /// area's size when it has none.

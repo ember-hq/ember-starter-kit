@@ -125,6 +125,12 @@ impl NodeName for Node2D {
 }
 
 impl Node for Node2D {
+    fn wants_process(&self) -> bool {
+        false
+    }
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn z(&self) -> f32 {
         self.z
     }

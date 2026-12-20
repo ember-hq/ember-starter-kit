@@ -23,7 +23,7 @@ exclude = ["games/afterglow"]
 
 [workspace.package]
 edition = "2024"
-version = "0.4.2"
+version = "0.4.3"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ember-hq/ember-starter-kit"
 publish = false
@@ -73,6 +73,14 @@ dotenvy   = "0.15"
 
 futures = "0.3"
 slotmap = "1"
+
+# Every outside crate built optimised in debug builds too (v0.5): the
+# editor spends much of a frame in macroquad's text and drawing, glam
+# and hashbrown, and debug code there is ten times slower. Our own
+# crates stay unoptimised, so stepping through them still works. The
+# first build takes longer; later ones do not.
+[profile.dev.package."*"]
+opt-level = 2
 
 # Audio decoding is ~30x slower unoptimised; a debug `cargo run` would
 # spend seconds decoding music at start (ADR-043). Optimise only the

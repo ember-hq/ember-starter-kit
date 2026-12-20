@@ -12,6 +12,7 @@ use ember_servers::SoundId;
 use glam::{Affine2, Vec2};
 use slotmap::SlotMap;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 struct NodeSlot {
     /// `None` while the node's callback is running (checked out).
@@ -26,7 +27,8 @@ struct NodeSlot {
     /// Sounds that stop when the node leaves the tree (ADR-069).
     sounds: Vec<SoundId>,
     /// The node's name while it is checked out, so paths through it
-    /// still resolve (a signal handler run from its callback, U4).
+    /// still resolve (a signal handler run from its callback, U4). Read
+    /// only while `node` is `None`; the buffer is kept for the next time.
     out_name: Option<String>,
     /// Its transform, kept while the node is checked out: where its
     /// children are then (v0.4 Q2).
@@ -105,6 +107,26 @@ pub struct NodeTree {
     /// Nodes a script set a property on, caught up at the end of the
     /// pass ([`Node::catch_up`]).
     touched: Vec<NodeId>,
+    /// Bumped whenever the live tree's shape changes (a node attached,
+    /// detached, removed, made the root or persistent, activated) or a
+    /// script is set or cleared: [`Self::passes`] is rebuilt then.
+    shape: u64,
+    /// The passes' lists as of `shape` (v0.5): walking the whole tree
+    /// several times a frame cost the editor most of its time.
+    passes: Option<PassLists>,
+}
+
+/// What each pass walks, in pass order (persistent nodes first, then the
+/// scene; top-down, child order), kept until the tree's shape changes.
+struct PassLists {
+    shape: u64,
+    /// Of every node a pass reaches, the ones `process` calls: they want it or have a script.
+    process: Arc<[NodeId]>,
+    /// The ones `physics_process` calls.
+    physics: Arc<[NodeId]>,
+    /// The ones the physics bookkeeping looks at (tile maps, shapes,
+    /// areas), and any checked out when the lists were made.
+    bodies: Arc<[NodeId]>,
 }
 
 /// Whether a node processes while the tree is paused (v0.3 U3), or at
@@ -208,6 +230,7 @@ impl NodeTree {
             return None;
         }
         let order = self.postorder(id);
+        self.shape += 1;
         if let Some(parent) = self.nodes[id].parent
             && let Some(p) = self.nodes.get_mut(parent)
         {
@@ -254,6 +277,7 @@ impl NodeTree {
         self.scene_change = None;
         self.persistent.clear();
         self.root = None;
+        self.shape += 1;
     }
 
     // --- Access ---
@@ -326,6 +350,7 @@ impl NodeTree {
         }
         self.nodes[child].parent = Some(parent);
         self.nodes[parent].children.push(child);
+        self.shape += 1;
         self.needs_ready = true;
         Ok(())
     }
@@ -343,6 +368,7 @@ impl NodeTree {
         if let Some(last) = children.pop() {
             children.insert(index.min(children.len()), last);
         }
+        self.shape += 1;
         Ok(())
     }
 
@@ -359,6 +385,7 @@ impl NodeTree {
         if let Some(p) = self.nodes.get_mut(parent) {
             p.children.retain(|c| *c != child);
         }
+        self.shape += 1;
         Ok(())
     }
 
@@ -424,9 +451,18 @@ impl NodeTree {
 
     /// Make `id` the root. Ignored if `id` is not live, has a parent, or
     /// is persistent.
+    /// A number that changes whenever the tree's shape may have: a node
+    /// attached, detached or removed, the root set, a script added or
+    /// taken. Equal numbers mean the same nodes under the same parents,
+    /// in the same order (v0.5: callers keep lists they built from it).
+    pub fn shape(&self) -> u64 {
+        self.shape
+    }
+
     pub fn set_root(&mut self, id: NodeId) {
         if self.contains(id) && self.nodes[id].parent.is_none() && !self.is_persistent(id) {
             self.root = Some(id);
+            self.shape += 1;
             self.needs_ready = true;
         }
     }
@@ -442,6 +478,7 @@ impl NodeTree {
         }
         let mut script = script;
         script.set_instance(None);
+        self.shape += 1;
         if let Some(old) = self.scripts.insert(id, script).and_then(|s| s.instance()) {
             self.freed_scripts.push(old);
         }
@@ -451,6 +488,7 @@ impl NodeTree {
     /// Detach `id`'s script, freeing its instance.
     pub fn clear_script(&mut self, id: NodeId) -> Option<crate::script::ScriptRef> {
         let old = self.scripts.remove(&id)?;
+        self.shape += 1;
         if let Some(instance) = old.instance() {
             self.freed_scripts.push(instance);
         }
@@ -894,6 +932,7 @@ impl NodeTree {
             self.detach(id)?;
         }
         self.persistent.push(id);
+        self.shape += 1;
         self.needs_ready = true;
         Ok(())
     }
@@ -1096,7 +1135,7 @@ impl NodeTree {
 
     /// Bring the server's body shapes in step with the tree (ADR-070).
     fn sync_physics(&mut self, servers: &mut Servers) {
-        let order = self.live_order();
+        let order = self.pass_lists().bodies.clone();
         let mut world = std::mem::take(&mut self.physics);
         world.sync(self, &order, &mut *servers.physics);
         self.physics = world;
@@ -1106,7 +1145,7 @@ impl NodeTree {
     fn detect_areas(&mut self, servers: &mut Servers) {
         use crate::library::physics::{Area2D, BodyEntered, BodyExited};
         use crate::physics_world::AreaEvent;
-        let order = self.live_order();
+        let order = self.pass_lists().bodies.clone();
         let mut world = std::mem::take(&mut self.physics);
         let (events, lists) = world.detect(self, &order, &*servers.physics);
         self.physics = world;
@@ -1127,12 +1166,40 @@ impl NodeTree {
         }
     }
 
-    /// Every node a pass reaches, in pass order.
-    fn live_order(&self) -> Vec<NodeId> {
-        self.pass_tops()
-            .into_iter()
-            .flat_map(|top| self.preorder(top))
-            .collect()
+    /// What the passes walk, made again if the tree's shape changed
+    /// since.
+    fn pass_lists(&mut self) -> &PassLists {
+        if self.passes.as_ref().is_none_or(|p| p.shape != self.shape) {
+            let live: Vec<NodeId> = self
+                .pass_tops()
+                .into_iter()
+                .flat_map(|top| self.preorder(top))
+                .collect();
+            let wants = |want: fn(&dyn Node) -> bool| -> Arc<[NodeId]> {
+                live.iter()
+                    .copied()
+                    .filter(|id| {
+                        self.scripts.contains_key(id)
+                            || self.nodes[*id].node.as_deref().is_none_or(want)
+                    })
+                    .collect()
+            };
+            let process = wants(|n| n.wants_process());
+            let physics = wants(|n| n.wants_physics_process());
+            let bodies = wants(|n| {
+                let any = n.as_any();
+                any.is::<crate::TileMap>()
+                    || any.is::<crate::library::physics::CollisionShape2D>()
+                    || any.is::<crate::library::physics::Area2D>()
+            });
+            self.passes = Some(PassLists {
+                shape: self.shape,
+                process,
+                physics,
+                bodies,
+            });
+        }
+        self.passes.as_ref().expect("just made")
     }
 
     /// Top-down, tree order: persistent nodes first (ADR-059), then the
@@ -1427,6 +1494,7 @@ impl NodeTree {
                 DeferredCmd::Activate(id) => {
                     if let Some(slot) = self.nodes.get_mut(id) {
                         slot.pending = false;
+                        self.shape += 1;
                         self.needs_ready = true;
                     }
                 }
@@ -1484,10 +1552,18 @@ impl NodeTree {
         hook: Option<crate::script::Callback>,
         mut call: impl FnMut(&mut dyn Node, &mut NodeContext),
     ) {
-        let order: Vec<NodeId> = self
-            .pass_tops()
-            .into_iter()
-            .flat_map(|top| self.preorder(top))
+        let physics = matches!(hook, Some(crate::script::Callback::PhysicsProcess(_)));
+        let lists = self.pass_lists();
+        let order = if physics {
+            Arc::clone(&lists.physics)
+        } else {
+            Arc::clone(&lists.process)
+        };
+        // Who runs is settled before the first runs, as a pause or a
+        // process mode set during the pass waits for the next one.
+        let order: Vec<NodeId> = order
+            .iter()
+            .copied()
             .filter(|&id| self.processes(id))
             .collect();
         for id in order {
@@ -1618,7 +1694,11 @@ impl NodeTree {
         let Some(mut node) = slot.node.take() else {
             return;
         };
-        slot.out_name = Some(node.name().to_string());
+        // Its name into the slot's own buffer, kept between callbacks:
+        // read only while the node is out.
+        let name = slot.out_name.get_or_insert_with(String::new);
+        name.clear();
+        name.push_str(node.name());
         slot.out_transform = node.transform().copied();
         // The script's instance, made on its first callback. A fresh one
         // gets `ready` first, whatever the callback.
@@ -1664,7 +1744,6 @@ impl NodeTree {
         match self.nodes.get_mut(id) {
             Some(slot) => {
                 slot.node = Some(node);
-                slot.out_name = None;
                 slot.out_transform = None;
             }
             None => node.finalize(),
@@ -1715,7 +1794,11 @@ impl NodeTree {
             return None;
         }
         let node = slot.node.take()?;
-        slot.out_name = Some(node.name().to_string());
+        // Its name into the slot's own buffer, kept between callbacks:
+        // read only while the node is out.
+        let name = slot.out_name.get_or_insert_with(String::new);
+        name.clear();
+        name.push_str(node.name());
         slot.out_transform = node.transform().copied();
         Some(node)
     }
@@ -1726,7 +1809,6 @@ impl NodeTree {
         match self.nodes.get_mut(id) {
             Some(slot) => {
                 slot.node = Some(node);
-                slot.out_name = None;
                 slot.out_transform = None;
             }
             None => node.finalize(),

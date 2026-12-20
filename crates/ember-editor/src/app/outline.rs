@@ -56,6 +56,7 @@ use ember_ui::prelude::*;
 use glam::Vec2;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The filter field's strip at the top of the Scene tab: the field
 /// [`PANEL_PAD`](space::PANEL_PAD) under the tabs, as the inspector's
@@ -187,6 +188,19 @@ fn place_row(tree: &mut NodeTree, panel: NodeId, shown: bool, share: f32) {
     }
 }
 
+/// What the rows showed at the last [`Outline::refresh`]: when any of
+/// it changes, every row is refreshed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshKey {
+    revision: u64,
+    selected: Option<NodeId>,
+    hovered: Option<NodeId>,
+    locked: Vec<NodeId>,
+    drop: Option<Drop>,
+    rows: usize,
+    first: Option<NodeId>,
+}
+
 /// Where a dragged row would land.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drop {
@@ -226,7 +240,8 @@ pub struct Outline {
     /// `(name button, scene node)` per shown row, in outline order.
     pub rows: Vec<(NodeId, NodeId)>,
     /// The scene's nodes as read at the last rebuild.
-    pub entries: Vec<TreeEntry>,
+    /// Shared, so copying the panel (`with_panel`) stays cheap (v0.5).
+    pub entries: Arc<Vec<TreeEntry>>,
     /// The widgets of each shown scene row (empty while playing).
     pub tree_rows: Vec<TreeRow>,
     /// The widgets of every scene row, one per entry, shown or folded
@@ -234,6 +249,18 @@ pub struct Outline {
     pub all_rows: Vec<TreeRow>,
     /// Rows sliding open or shut after a fold.
     pub sliding: Vec<Slide>,
+    /// Per row of `all_rows`: whether the folds and the filter show it
+    /// (what its visibility would be without [`Self::cull`]).
+    pub row_shown: Vec<bool>,
+    /// The first row of the list, standing in for the shown rows
+    /// scrolled far above the view (v0.5).
+    pub spacer: NodeId,
+    /// The shown rows not culled: `tree_rows[lo..hi]`.
+    pub window: (usize, usize),
+    /// The rows changed since the last cull.
+    pub cull_dirty: bool,
+    /// What the last [`Self::refresh`] showed.
+    pub refresh_key: Option<RefreshKey>,
     /// Folded node paths, per scene file (kept while the editor is open).
     pub folded: BTreeMap<String, BTreeSet<String>>,
     /// The scene the entries are from.
@@ -366,6 +393,9 @@ impl Outline {
                 ))
                 .collapsing_hidden(),
         );
+        // Rows scrolled out of view are hidden; this stands in for the
+        // ones above (v0.5).
+        let spacer = add(tree, list, Panel::transparent());
         let drop_line = add(
             tree,
             scene_page,
@@ -394,10 +424,15 @@ impl Outline {
             scroll,
             list,
             rows: Vec::new(),
-            entries: Vec::new(),
+            entries: Arc::default(),
             tree_rows: Vec::new(),
             all_rows: Vec::new(),
             sliding: Vec::new(),
+            row_shown: Vec::new(),
+            spacer,
+            window: (0, 0),
+            cull_dirty: false,
+            refresh_key: None,
             folded: BTreeMap::new(),
             scene_key: String::new(),
             locked: HashSet::new(),
@@ -488,7 +523,7 @@ impl Outline {
             .path()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        self.entries = entries(doc);
+        self.entries = Arc::new(entries(doc));
         self.respawn(ctx);
     }
 
@@ -505,6 +540,8 @@ impl Outline {
             let row = self.spawn_row(ctx, i, &e, wide);
             self.all_rows.push(row);
         }
+        // A row is spawned shown.
+        self.row_shown = vec![true; self.all_rows.len()];
         self.hovered = None;
         self.show_rows(ctx.tree(), false);
     }
@@ -550,11 +587,18 @@ impl Outline {
                     if f { ">" } else { "v" },
                 );
             }
-            let visible = tree.get(row.panel).is_some_and(|n| n.visible());
+            // A row spawned this frame is not in the tree yet: it shows.
+            if tree.get(row.panel).is_none() {
+                continue;
+            }
+            let visible = self.row_shown.get(i).copied().unwrap_or(true);
             let at = self.sliding.iter().position(|s| s.panel == row.panel);
             let closing = at.is_some_and(|a| !self.sliding[a].open);
             if want == (visible && !closing) {
                 continue;
+            }
+            if let Some(shown) = self.row_shown.get_mut(i) {
+                *shown = want;
             }
             // Turning back mid-slide starts from where the row is.
             let t = at.map_or(0.0, |a| 1.0 - self.sliding.remove(a).t);
@@ -574,6 +618,98 @@ impl Outline {
             .filter_map(|&i| self.all_rows.get(i).copied())
             .collect();
         self.rows = self.tree_rows.iter().map(|r| (r.button, r.node)).collect();
+        self.cull_dirty = true;
+        self.cull(tree);
+    }
+
+    /// Hide the shown rows scrolled well out of the list's view, and
+    /// show the ones coming into it (v0.5): a big scene's rows are
+    /// thousands of controls, and every frame lays out, routes and
+    /// draws the visible ones. The spacer takes the place of the rows
+    /// above; the list keeps the height of all of them, so the
+    /// scrollbar is the same. Nothing changes on screen.
+    pub fn cull(&mut self, tree: &mut NodeTree) {
+        let n = self.tree_rows.len();
+        let view = tree
+            .get_as::<ScrollContainer>(self.scroll)
+            .map(|s| (s.scroll(), s.rect().h));
+        // Some rows past each edge, so a scroll shows no gap while the
+        // list catches up.
+        const MARGIN: usize = 12;
+        let (lo, hi) = match view {
+            Some((top, h)) if h > 0.0 && !self.live => {
+                let first = (top / ROW_H).floor().max(0.0) as usize;
+                let last = ((top + h) / ROW_H).ceil().max(0.0) as usize;
+                (first.saturating_sub(MARGIN).min(n), (last + MARGIN).min(n))
+            }
+            _ => (0, n),
+        };
+        if (lo, hi) == self.window && !self.cull_dirty {
+            return;
+        }
+        self.cull_dirty = false;
+        self.window = (lo, hi);
+        // A row sliding far from the view stops at once: it would show
+        // in the wrong place, next to the spacer.
+        let first = self.tree_rows.get(lo).map_or(usize::MAX, |r| r.entry);
+        let last = hi
+            .checked_sub(1)
+            .and_then(|k| self.tree_rows.get(k))
+            .map_or(0, |r| r.entry);
+        let entry_of = |panel: NodeId| self.all_rows.iter().position(|r| r.panel == panel);
+        let far: Vec<Slide> = self
+            .sliding
+            .iter()
+            .copied()
+            .filter(|s| entry_of(s.panel).is_none_or(|i| i < first || i > last))
+            .collect();
+        for s in &far {
+            place_row(tree, s.panel, s.open, 1.0);
+        }
+        self.sliding.retain(|s| !far.contains(s));
+        for (k, row) in self.tree_rows.iter().enumerate() {
+            if self.sliding.iter().any(|s| s.panel == row.panel) {
+                continue;
+            }
+            let on = k >= lo && k < hi;
+            match node_mut::<Panel>(tree, row.panel) {
+                Some(p) => {
+                    if p.base().visible != on {
+                        p.base_mut().visible = on;
+                    }
+                }
+                // Spawned this frame: culled once it is in the tree.
+                None => self.cull_dirty = true,
+            }
+        }
+        let above = Vec2::new(0.0, lo as f32 * ROW_H);
+        if let Some(p) = node_mut::<Panel>(tree, self.spacer)
+            && (p.base().min_size != above || p.base().visible != (lo > 0))
+        {
+            p.base_mut().min_size = above;
+            p.base_mut().visible = lo > 0;
+        }
+        // The list as tall as all its shown rows (the padding below
+        // them too).
+        let floor = if hi < n {
+            Vec2::new(0.0, n as f32 * ROW_H + space::XS)
+        } else {
+            Vec2::ZERO
+        };
+        if let Some(l) = node_mut::<VBox>(tree, self.list)
+            && l.base().min_size != floor
+        {
+            l.base_mut().min_size = floor;
+        }
+    }
+
+    /// The rect of a row's control `id` while its row shows (a row
+    /// folded away or culled keeps its last rect).
+    fn shown_rect(&self, tree: &NodeTree, row: &TreeRow, id: NodeId) -> Option<Rect> {
+        tree.get(row.panel)
+            .is_some_and(|n| n.visible())
+            .then(|| rect_of(tree, id))
+            .flatten()
     }
 
     /// Move the sliding rows on by `dt` seconds.
@@ -588,7 +724,10 @@ impl Outline {
             let share = if done { 1.0 } else { slide_height(s.open, s.t) };
             place_row(tree, s.panel, shown, share);
         }
+        let before = self.sliding.len();
         self.sliding.retain(|s| s.t < 1.0);
+        // A row done sliding open is culled again if out of view.
+        self.cull_dirty |= self.sliding.len() != before;
     }
 
     fn clear_rows(&mut self, ctx: &mut NodeContext) {
@@ -799,17 +938,47 @@ impl Outline {
         self.selected = selected;
         let p = style::palette();
         let hovered = self.hovered;
-        for row in &self.tree_rows {
+        // Every row when anything a row shows may have changed (an
+        // edit, undo, the selection, the hover, a lock, a drag); else
+        // only the rows in view, which a frame can change in place
+        // (v0.5: a big scene has thousands of rows).
+        let mut locked: Vec<NodeId> = self.locked.iter().copied().collect();
+        locked.sort_unstable();
+        let key = RefreshKey {
+            revision: doc.revision(),
+            selected,
+            hovered,
+            locked,
+            drop: self.drag.and_then(|d| d.drop),
+            rows: self.tree_rows.len(),
+            first: self.tree_rows.first().map(|r| r.panel),
+        };
+        let all = self.refresh_key.as_ref() != Some(&key);
+        self.refresh_key = Some(key);
+        let rows = if all {
+            &self.tree_rows[..]
+        } else {
+            let (lo, hi) = self.window;
+            self.tree_rows
+                .get(lo.min(hi)..hi.min(self.tree_rows.len()))
+                .unwrap_or(&[])
+        };
+        for row in rows {
             let node = doc.tree().get(row.node);
             let name = node.map_or_else(String::new, |n| n.name().to_string());
             let visible = node.and_then(|n| n.get_property("visible")?.as_bool());
             let paused = paused_of(doc.tree(), row.node, visible);
             let mut class = "";
             let mut muted = false;
-            if let Some(e) = self.entries.get_mut(row.entry) {
-                e.visible = visible;
-                e.paused = paused;
-                e.name.clone_from(&name);
+            if let Some(e) = self.entries.get(row.entry) {
+                // Written only when changed: the list is shared.
+                if e.visible != visible || e.paused != paused || e.name != name {
+                    let e = &mut Arc::make_mut(&mut self.entries)[row.entry];
+                    e.visible = visible;
+                    e.paused = paused;
+                    e.name.clone_from(&name);
+                }
+                let e = &self.entries[row.entry];
                 class = e.class;
                 muted = e.muted();
             }
@@ -880,7 +1049,10 @@ impl Outline {
         }
         self.tree_rows
             .iter()
-            .find(|r| rect_of(tree, r.panel).is_some_and(|rect| rect.contains(pos)))
+            .find(|r| {
+                self.shown_rect(tree, r, r.panel)
+                    .is_some_and(|rect| rect.contains(pos))
+            })
             .copied()
     }
 
@@ -888,6 +1060,7 @@ impl Outline {
     /// being dragged in the dock `id`, or the Project tab's filter, name
     /// field or menu takes it: Escape is the dock's, not a quit.
     pub fn takes_escape(tree: &mut NodeTree, id: NodeId) -> bool {
+        // Not the whole Project tab cloned: it holds every file row.
         let Some((ui_root, field, dragging, menu, project)) =
             node_mut::<Outline>(tree, id).map(|o| {
                 (
@@ -895,7 +1068,7 @@ impl Outline {
                     o.filter_field,
                     o.drag.is_some_and(|d| d.active),
                     o.menu.is_open(),
-                    o.project.clone(),
+                    o.project.escape_state(),
                 )
             })
         else {
@@ -1181,7 +1354,10 @@ impl Outline {
             self.drag = self
                 .tree_rows
                 .iter()
-                .find(|r| rect_of(ctx.tree(), r.button).is_some_and(|b| b.contains(pos)))
+                .find(|r| {
+                    self.shown_rect(ctx.tree(), r, r.button)
+                        .is_some_and(|b| b.contains(pos))
+                })
                 .filter(|r| {
                     self.entries
                         .get(r.entry)
@@ -1666,6 +1842,7 @@ impl ember_scene::Node for Outline {
     fn process(&mut self, dt: f32, ctx: &mut NodeContext) {
         self.slide(ctx.tree(), dt);
         self.frame(ctx);
+        self.cull(ctx.tree());
         let me = ctx.current_id();
         for command in self.project.frame(ctx) {
             ctx.emit(CommandRequested {
@@ -1673,6 +1850,7 @@ impl ember_scene::Node for Outline {
                 command,
             });
         }
+        self.project.materialize(ctx);
     }
 }
 

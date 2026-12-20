@@ -76,8 +76,8 @@ pub fn scene_bounds(doc: &Document, viewport: Option<Vec2>) -> Option<Rect> {
         min = Vec2::ZERO;
         max = v;
     }
-    for row in doc.outline() {
-        let Some((to_scene, r)) = node_box(doc, row.id) else {
+    for &id in doc.node_ids().iter() {
+        let Some((to_scene, r)) = node_box(doc, id) else {
             continue;
         };
         for corner in [
@@ -165,24 +165,24 @@ pub fn pick_unless(
     let tree = doc.tree();
     // `(not a map, z)`: anything else beats a map, then the higher z.
     let mut best: Option<((bool, f32), NodeId)> = None;
-    for row in doc.outline() {
-        let hidden = std::iter::successors(Some(row.id), |&id| tree.parent(id))
+    for &id in doc.node_ids().iter() {
+        let hidden = std::iter::successors(Some(id), |&id| tree.parent(id))
             .any(|id| tree.get(id).is_some_and(|n| !n.visible()));
-        if hidden || skip(row.id) || doc.owner_of(row.id).is_some_and(&skip) {
+        if hidden || skip(id) || doc.owner_of(id).is_some_and(&skip) {
             continue;
         }
         // The click in the space the node's rect lives in.
-        let Some((to_scene, rect)) = node_box(doc, row.id) else {
+        let Some((to_scene, rect)) = node_box(doc, id) else {
             continue;
         };
         if !rect.contains(to_scene.inverse().transform_point2(p)) {
             continue;
         }
-        let rank = (doc.tile_map(row.id).is_none(), tree.global_z(row.id));
+        let rank = (doc.tile_map(id).is_none(), tree.global_z(id));
         let wins = best
             .is_none_or(|((solid, z), _)| (rank.0 && !solid) || (rank.0 == solid && rank.1 >= z));
         if wins {
-            best = Some((rank, row.id));
+            best = Some((rank, id));
         }
     }
     // A click inside an instance selects its root (ADR-060).
@@ -264,15 +264,15 @@ pub fn draw(
 /// with its node, or a hidden node above it.
 fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
     let tree = doc.tree();
-    for row in doc.outline() {
-        if let Some(o) = tree.get_as::<Occluder2D>(row.id) {
+    for &id in doc.node_ids().iter() {
+        if let Some(o) = tree.get_as::<Occluder2D>(id) {
             let colour = if o.visible {
                 occluder()
             } else {
                 occluder_hidden()
             };
             let points = &o.points;
-            let to_scene = tree.global_transform(row.id);
+            let to_scene = tree.global_transform(id);
             let r = ctx.render();
             // One window point wide at any zoom, as `outline_box`.
             let width = screen_unit(r.camera(), to_scene);
@@ -286,18 +286,26 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
             r.pop_transform();
             continue;
         }
+        // A sprite with its texture, the common case, has no frame:
+        // passed over first (v0.5).
+        if tree
+            .get_as::<Sprite>(id)
+            .is_some_and(|s| s.loaded_texture().is_some())
+        {
+            continue;
+        }
         // Hidden with its eye, or under a hidden node: no frame.
-        let hidden = std::iter::successors(Some(row.id), |&id| tree.parent(id))
+        let hidden = std::iter::successors(Some(id), |&id| tree.parent(id))
             .any(|id| tree.get(id).is_some_and(|n| !n.visible()));
         if hidden {
             continue;
         }
-        let colour = if let Some(sprite) = tree.get_as::<Sprite>(row.id) {
+        let colour = if let Some(sprite) = tree.get_as::<Sprite>(id) {
             if sprite.loaded_texture().is_some() {
                 continue;
             }
             PLACEHOLDER
-        } else if let Some(shape) = tree.get_as::<CollisionShape2D>(row.id) {
+        } else if let Some(shape) = tree.get_as::<CollisionShape2D>(id) {
             if shape.disabled {
                 collision_disabled()
             } else {
@@ -306,11 +314,11 @@ fn draw_placeholders(ctx: &mut DrawContext, doc: &Document) {
         } else {
             continue;
         };
-        let Some((to_scene, rect)) = node_box(doc, row.id) else {
+        let Some((to_scene, rect)) = node_box(doc, id) else {
             continue;
         };
         let circle = tree
-            .get_as::<CollisionShape2D>(row.id)
+            .get_as::<CollisionShape2D>(id)
             .is_some_and(|s| s.shape == CollisionShapeKind::Circle);
         let r = ctx.render();
         // The same width on screen at any zoom.

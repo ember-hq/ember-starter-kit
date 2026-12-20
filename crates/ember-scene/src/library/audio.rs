@@ -121,6 +121,9 @@ impl AudioPlayer {
 }
 
 impl Node for AudioPlayer {
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn ready(&mut self, ctx: &mut NodeContext) {
         if self.clip.is_none() && !self.stream.is_empty() {
             let path = self.stream.clone();
@@ -297,6 +300,9 @@ impl MusicPlayer {
 }
 
 impl Node for MusicPlayer {
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
     fn ready(&mut self, ctx: &mut NodeContext) {
         if self.clip.is_none() && !self.stream.is_empty() {
             let path = self.stream.clone();

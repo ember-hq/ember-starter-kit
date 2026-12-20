@@ -302,6 +302,10 @@ impl Node for UiRoot {
         UI_Z
     }
 
+    fn wants_physics_process(&self) -> bool {
+        false
+    }
+
     fn is_ui(&self) -> bool {
         true
     }

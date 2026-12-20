@@ -54,6 +54,7 @@ use ember_ui::prelude::*;
 use glam::Vec2;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The filter and the four add buttons above the list: as high as the
 /// Scene tab's filter strip, so the two tabs' fields sit alike.
@@ -193,6 +194,44 @@ pub struct FileRow {
     pub names: Vec<(NodeId, bool)>,
 }
 
+/// What decides whether the tab takes Escape ([`ProjectTab::escape_state`]).
+#[derive(Debug, Clone, Copy)]
+pub struct EscapeState {
+    ui_root: NodeId,
+    filter_field: NodeId,
+    edit_field: Option<NodeId>,
+    menu_open: bool,
+}
+
+impl EscapeState {
+    /// The field being typed in, the filter or the menu takes Escape.
+    pub fn takes_escape(&self, tree: &mut NodeTree) -> bool {
+        let focused = node_mut::<UiRoot>(tree, self.ui_root).and_then(|r| r.focused());
+        let typing =
+            focused.is_some() && (focused == Some(self.filter_field) || focused == self.edit_field);
+        typing || self.menu_open
+    }
+}
+
+/// One line of the Project list (see [`ProjectTab::rows`]).
+#[derive(Debug, Clone, PartialEq)]
+enum Slot {
+    /// `rows[i]`.
+    Row(usize),
+    /// The row whose name is being typed again.
+    Rename(FileEntry),
+    /// The new row, at a depth.
+    New(NewKind, usize),
+}
+
+/// Lines with widgets past each edge of the view, and how close the
+/// view may come to the window's edge before it moves.
+const WINDOW_MARGIN: usize = 40;
+const WINDOW_SLACK: usize = 10;
+
+/// A list this short has widgets for every line, as before.
+const WINDOW_ALL: usize = 300;
+
 /// What `EditorApp` read of the selected file for its card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileInfo {
@@ -247,7 +286,17 @@ pub struct ProjectTab {
     pub scroll: NodeId,
     pub list: NodeId,
     /// Every shown row, in tree order (not the row being typed in).
-    pub rows: Vec<FileRow>,
+    /// Only the rows near the view have widgets (v0.5): the others'
+    /// `panel` is null and their `names` empty.
+    /// Shared, so copying the panel (`with_panel`) stays cheap.
+    pub rows: Arc<Vec<FileRow>>,
+    /// The list's lines in order: the rows and the row being typed in.
+    slots: Arc<Vec<Slot>>,
+    /// The lines that have widgets now: `slots[lo..hi]`.
+    window: Option<(usize, usize)>,
+    /// The list's first child, standing in for the lines above the
+    /// window.
+    spacer: NodeId,
     /// The folder listed: the project folder, else the scene folder.
     pub root: Option<PathBuf>,
     pub expanded: BTreeSet<String>,
@@ -514,6 +563,9 @@ impl ProjectTab {
                 space::SM,
             )),
         );
+        // Rows far above the view have no widgets; this stands in for
+        // them (v0.5).
+        let spacer = add(tree, list, Panel::transparent().hidden());
         let card = Self::build_card(tree, page);
         let mut menu = PopupList::build_with(tree, ui_root, style::popup());
         // A menu shows every item; only a long list of choices scrolls.
@@ -531,7 +583,10 @@ impl ProjectTab {
             import,
             scroll,
             list,
-            rows: Vec::new(),
+            rows: Arc::default(),
+            slots: Arc::default(),
+            window: None,
+            spacer,
             root,
             expanded,
             selected: None,
@@ -791,6 +846,7 @@ impl ProjectTab {
             .iter()
             .find(|r| r.entry.rel == rel)
             .map(|r| r.panel)
+            .filter(|p| !p.is_null())
     }
 
     /// Every text the row of `rel` shows (its name in pieces, its
@@ -894,13 +950,10 @@ impl ProjectTab {
     /// is still there, and the row being typed in.
     pub fn rebuild(&mut self, ctx: &mut NodeContext) {
         self.stale = false;
-        for row in std::mem::take(&mut self.rows) {
-            ctx.despawn(row.panel);
-        }
-        if let Some(row) = self.edit_row.take() {
-            ctx.despawn(row);
-        }
-        self.edit_field = None;
+        self.unmaterialize(ctx);
+        self.rows = Arc::default();
+        self.slots = Arc::default();
+        self.window = None;
         self.hovered = None;
         let Some(files) = self.files() else {
             let id = ctx.spawn_child(
@@ -909,7 +962,7 @@ impl ProjectTab {
                     .with_color(style::palette().text_muted)
                     .with_min_size(Vec2::new(0.0, ROW_H)),
             );
-            self.rows.push(FileRow {
+            Arc::make_mut(&mut self.rows).push(FileRow {
                 panel: id,
                 entry: FileEntry {
                     rel: String::new(),
@@ -920,6 +973,8 @@ impl ProjectTab {
                 },
                 names: Vec::new(),
             });
+            Arc::make_mut(&mut self.slots).push(Slot::Row(0));
+            self.window = Some((0, 1));
             return;
         };
         let entries = self.shown(&files);
@@ -936,31 +991,145 @@ impl ProjectTab {
             Some(InlineEdit::New { kind, folder }) => Some((*kind, folder.clone())),
             _ => None,
         };
+        let (mut rows, mut slots) = (Vec::new(), Vec::new());
         if let Some((kind, folder)) = &new_in
             && folder.is_empty()
         {
-            self.spawn_new_row(ctx, *kind, 0);
+            slots.push(Slot::New(*kind, 0));
         }
         for entry in entries {
             let renaming = matches!(&self.edit, Some(InlineEdit::Rename(r)) if *r == entry.rel);
             if renaming {
-                self.spawn_rename_row(ctx, &entry);
+                slots.push(Slot::Rename(entry.clone()));
             } else {
-                let row = self.spawn_row(ctx, &files, &entry);
-                self.rows.push(row);
+                rows.push(FileRow {
+                    panel: NodeId::default(),
+                    entry: entry.clone(),
+                    names: Vec::new(),
+                });
+                slots.push(Slot::Row(rows.len() - 1));
             }
             if let Some((kind, folder)) = &new_in
                 && *folder == entry.rel
             {
-                self.spawn_new_row(ctx, *kind, entry.depth + 1);
+                slots.push(Slot::New(*kind, entry.depth + 1));
             }
         }
-        if self.edit.is_some() && self.edit_row.is_none() {
+        self.rows = Arc::new(rows);
+        self.slots = Arc::new(slots);
+        let editing = self
+            .slots
+            .iter()
+            .any(|s| matches!(s, Slot::Rename(_) | Slot::New(..)));
+        if self.edit.is_some() && !editing {
             // Its folder or file is gone.
             self.edit = None;
         }
+        self.materialize_with(ctx, &files);
         self.paint(ctx.tree());
         self.update_card(ctx.tree());
+    }
+
+    /// Give widgets to the lines near the view, and take them from the
+    /// others, when the view moved far enough (v0.5): a big game lists
+    /// thousands of files, and a row is ten controls. The spacer takes
+    /// the place of the lines above; the list keeps the height of all
+    /// of them, so the scrollbar is the same. Nothing changes on screen.
+    pub fn materialize(&mut self, ctx: &mut NodeContext) {
+        // The field being typed in keeps its widgets (and its text).
+        if self.edit.is_some() || self.slots.is_empty() || self.root.is_none() {
+            return;
+        }
+        if self.wanted_window(ctx.tree()) == self.window {
+            return;
+        }
+        if let Some(files) = self.files() {
+            self.materialize_with(ctx, &files);
+        }
+    }
+
+    /// The window the view asks for: the current one while it still
+    /// covers the view with room to spare.
+    fn wanted_window(&self, tree: &NodeTree) -> Option<(usize, usize)> {
+        let n = self.slots.len();
+        if n <= WINDOW_ALL {
+            return Some((0, n));
+        }
+        let (top, h) = tree
+            .get_as::<ScrollContainer>(self.scroll)
+            .map_or((0.0, 0.0), |s| (s.scroll(), s.rect().h));
+        let first = ((top / ROW_H).floor().max(0.0) as usize).min(n);
+        let last = (((top + h) / ROW_H).ceil().max(0.0) as usize).min(n);
+        if let Some((lo, hi)) = self.window {
+            let room_above = lo == 0 || lo + WINDOW_SLACK <= first;
+            let room_below = hi == n || last + WINDOW_SLACK <= hi;
+            if hi <= n && room_above && room_below {
+                return self.window;
+            }
+        }
+        let mut lo = first.saturating_sub(WINDOW_MARGIN);
+        let mut hi = (last + WINDOW_MARGIN).min(n);
+        // The row being typed in always has its widgets.
+        if let Some(e) = self
+            .slots
+            .iter()
+            .position(|s| matches!(s, Slot::Rename(_) | Slot::New(..)))
+        {
+            lo = lo.min(e);
+            hi = hi.max(e + 1);
+        }
+        Some((lo, hi))
+    }
+
+    fn materialize_with(&mut self, ctx: &mut NodeContext, files: &ProjectFiles) {
+        let n = self.slots.len();
+        let Some((lo, hi)) = self.wanted_window(ctx.tree()) else {
+            return;
+        };
+        self.unmaterialize(ctx);
+        for k in lo..hi {
+            match self.slots[k].clone() {
+                Slot::Row(i) => {
+                    let entry = self.rows[i].entry.clone();
+                    let row = self.spawn_row(ctx, files, &entry);
+                    Arc::make_mut(&mut self.rows)[i] = row;
+                }
+                Slot::Rename(entry) => self.spawn_rename_row(ctx, &entry),
+                Slot::New(kind, depth) => self.spawn_new_row(ctx, kind, depth),
+            }
+        }
+        self.window = Some((lo, hi));
+        let above = Vec2::new(0.0, lo as f32 * ROW_H);
+        if let Some(p) = node_mut::<Panel>(ctx.tree(), self.spacer) {
+            p.base_mut().min_size = above;
+            p.base_mut().visible = lo > 0;
+        }
+        // The list as tall as all its lines (and its padding below).
+        let floor = if hi < n {
+            Vec2::new(0.0, n as f32 * ROW_H + space::SM)
+        } else {
+            Vec2::ZERO
+        };
+        if let Some(l) = node_mut::<VBox>(ctx.tree(), self.list) {
+            l.base_mut().min_size = floor;
+        }
+    }
+
+    /// Take the widgets from every line that has them.
+    fn unmaterialize(&mut self, ctx: &mut NodeContext) {
+        let spawned = self.rows.iter().any(|r| !r.panel.is_null());
+        for row in Arc::make_mut(&mut self.rows).iter_mut().filter(|_| spawned) {
+            if !row.panel.is_null() {
+                ctx.despawn(row.panel);
+                row.panel = NodeId::default();
+                row.names.clear();
+            }
+        }
+        if let Some(row) = self.edit_row.take() {
+            ctx.despawn(row);
+        }
+        self.edit_field = None;
+        self.window = None;
     }
 
     /// The fold column, the icon and the gap after it.
@@ -1284,6 +1453,9 @@ impl ProjectTab {
     pub fn paint(&self, tree: &mut NodeTree) {
         let p = style::palette();
         for (i, row) in self.rows.iter().enumerate() {
+            if row.panel.is_null() {
+                continue;
+            }
             let selected = self.selected.as_deref() == Some(row.entry.rel.as_str());
             let hovered = self.hovered == Some(i);
             if let Some(pn) = node_mut::<Panel>(tree, row.panel) {
@@ -1931,10 +2103,18 @@ impl ProjectTab {
 
     /// The field being typed in, the filter or the menu takes Escape.
     pub fn takes_escape(&self, tree: &mut NodeTree) -> bool {
-        let focused = node_mut::<UiRoot>(tree, self.ui_root).and_then(|r| r.focused());
-        let typing =
-            focused.is_some() && (focused == Some(self.filter_field) || focused == self.edit_field);
-        typing || self.menu_open(tree)
+        self.escape_state().takes_escape(tree)
+    }
+
+    /// What [`Self::takes_escape`] reads, small enough to copy out of
+    /// the tree.
+    pub fn escape_state(&self) -> EscapeState {
+        EscapeState {
+            ui_root: self.ui_root,
+            filter_field: self.filter_field,
+            edit_field: self.edit_field,
+            menu_open: self.menu.is_open(),
+        }
     }
 
     /// Each frame: the rows' hover, presses and keys, the menu, Escape in
@@ -2151,10 +2331,26 @@ impl ProjectTab {
 
     /// Scroll the list so the selected row shows.
     fn scroll_to_selected(&self, tree: &mut NodeTree) {
-        let Some(row) = self.selected.as_deref().and_then(|s| self.row(s)) else {
+        let Some(view) = rect_of(tree, self.scroll) else {
             return;
         };
-        let (Some(r), Some(view)) = (rect_of(tree, row), rect_of(tree, self.scroll)) else {
+        let rect = match self.selected.as_deref().and_then(|s| self.row(s)) {
+            Some(row) => rect_of(tree, row),
+            // A row without widgets (far from the view): where it would
+            // be, every line being one row high.
+            None => self.selected.as_deref().and_then(|s| {
+                let i = self.rows.iter().position(|r| r.entry.rel == s)?;
+                let k = self.slots.iter().position(|x| *x == Slot::Row(i))?;
+                let now = tree.get_as::<ScrollContainer>(self.scroll)?.scroll();
+                Some(Rect::new(
+                    view.x,
+                    view.y - now + k as f32 * ROW_H,
+                    view.w,
+                    ROW_H,
+                ))
+            }),
+        };
+        let Some(r) = rect else {
             return;
         };
         if let Some(s) = node_mut::<ScrollContainer>(tree, self.scroll) {
@@ -2313,10 +2509,22 @@ impl EditorApp {
         ui_root: NodeId,
         ctrl: bool,
     ) -> bool {
-        let Some(tab) = node_mut::<super::Outline>(tree, outline).map(|o| o.project.clone()) else {
+        // Not the whole tab cloned: it holds every file row.
+        let Some((keys, editing, page, entry, files)) = node_mut::<super::Outline>(tree, outline)
+            .map(|o| {
+                let tab = &o.project;
+                (
+                    tab.keys,
+                    tab.edit.is_some(),
+                    tab.page,
+                    tab.selected_entry().cloned(),
+                    tab.files(),
+                )
+            })
+        else {
             return false;
         };
-        if !tab.keys || tab.edit.is_some() || !tree.get(tab.page).is_some_and(|n| n.visible()) {
+        if !keys || editing || !tree.get(page).is_some_and(|n| n.visible()) {
             return false;
         }
         let pressed = |k| input.is_key_pressed(k);
@@ -2343,14 +2551,13 @@ impl EditorApp {
         } else {
             None
         };
-        let entry = tab.selected_entry().cloned();
         use EditorCommand as C;
         let mut send = None;
         if ctrl {
             if take(Key::D)
                 && let Some(e) = &entry
                 && e.kind != FileKind::Folder
-                && let Some(files) = tab.files()
+                && let Some(files) = &files
             {
                 send = Some(C::File(FileOp::Duplicate {
                     from: e.rel.clone(),

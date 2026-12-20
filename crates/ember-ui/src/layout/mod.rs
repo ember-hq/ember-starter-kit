@@ -17,6 +17,7 @@ use ember_scene::{NodeId, NodeTree};
 use ember_servers::RenderingServer;
 use glam::Vec2;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
 /// Desired size of the control `id`, children first (bottom-up):
@@ -29,7 +30,15 @@ pub fn measure_node(
     id: NodeId,
     available: Vec2,
 ) -> Option<Vec2> {
-    measure_cached(tree, registry, m, id, available, &mut MeasureCache::new()).map(|(s, _)| s)
+    measure_cached(
+        tree,
+        registry,
+        m,
+        id,
+        available,
+        &mut MeasureCache::default(),
+    )
+    .map(|(s, _)| s)
 }
 
 /// Sizes measured during one layout pass, by control. Only subtrees whose
@@ -37,7 +46,33 @@ pub fn measure_node(
 /// ([`crate::Control::measure_uses_available`]), so a reused size is the
 /// one a new measure would give. Without it a pass measures each control
 /// once per level above it, text included.
-type MeasureCache = HashMap<NodeId, Vec2>;
+type MeasureCache = HashMap<NodeId, Vec2, BuildHasherDefault<IdHasher>>;
+
+/// A node id is a slot index and version: spread its bits with one
+/// multiply instead of the default hasher, which showed in the
+/// editor's profile (v0.5).
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
 
 /// [`measure_node`] with the pass's cache. Also says whether the size
 /// depends on `available` (then it is not cached).
@@ -100,7 +135,7 @@ pub fn layout_children(
         parent,
         content,
         theme,
-        &mut MeasureCache::new(),
+        &mut MeasureCache::default(),
     );
 }
 
